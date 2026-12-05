@@ -16,10 +16,27 @@ export async function getIdentityContract(withSigner = false) {
 }
 
 export function errMsg(err: unknown): string {
-  const e = err as { shortMessage?: string; message?: string; response?: { data?: { error?: unknown } } };
+  const e = err as {
+    shortMessage?: string;
+    message?: string;
+    error?: { message?: string };
+    info?: { error?: { message?: string; data?: { message?: string } } };
+    response?: { data?: { error?: unknown } };
+  };
   const apiErr = e.response?.data?.error;
   if (apiErr) return typeof apiErr === "string" ? apiErr : JSON.stringify(apiErr);
-  return e.shortMessage ?? e.message ?? "Something went wrong";
+
+  const nestedMsg = e.info?.error?.data?.message ?? e.info?.error?.message ?? e.error?.message;
+  const raw =
+    nestedMsg && (!e.shortMessage || e.shortMessage === "could not coalesce error")
+      ? nestedMsg
+      : e.shortMessage ?? nestedMsg ?? e.message ?? "Something went wrong";
+
+  if (/nonce too high|nonce has already been used|incorrect nonce/i.test(raw)) {
+    return `${raw} — If you restarted the local Hardhat node, open MetaMask → Settings → Advanced → "Clear activity tab data" to reset its cached nonce, then retry.`;
+  }
+
+  return raw;
 }
 
 /** Reads this wallet's on-chain status and role. The contract is the source of truth. */
