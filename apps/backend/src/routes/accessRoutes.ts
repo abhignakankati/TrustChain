@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import { ResourceRecord } from "../models/ResourceRecord.js";
 import { AccessRequestRecord } from "../models/AccessRequestRecord.js";
-import { requireAuth, requireActiveIdentity } from "../middleware/auth.js";
+import { requireAuth, requireActiveIdentity, requireRole } from "../middleware/auth.js";
 
 const router = Router();
 
@@ -58,6 +58,16 @@ router.get("/pending-for-me", requireAuth, requireActiveIdentity, async (req: Re
   });
 
   res.json(pendingRequests);
+});
+
+/**
+ * GET /api/access/grants
+ * Admin-only: lists currently granted access records so admins/owners
+ * can audit active access and trigger on-chain revokeAccess().
+ */
+router.get("/grants", requireAuth, requireActiveIdentity, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {
+  const grants = await AccessRequestRecord.find({ currentlyGranted: true }).sort({ decidedAt: -1 });
+  res.json(grants);
 });
 
 export default router;

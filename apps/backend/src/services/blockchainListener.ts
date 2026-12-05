@@ -206,18 +206,39 @@ async function handleResourceRegistered(details: Record<string, unknown>) {
 
   if (!resourceId || !owner) return;
 
+  let requiredRole = "";
+  let requiredAttributeKey = "";
+  let requiredAttributeValue = "";
+  let approver1 = "";
+  let approver2 = "";
+
+  try {
+    const abi = loadAbi("AccessControlContract.json");
+    const contract = new ethers.Contract(env.ACCESS_CONTROL_CONTRACT_ADDRESS, abi, httpProvider);
+    const full = await contract.getResource(resourceId);
+    requiredRole = full.requiredRole === ethers.ZeroHash ? "" : full.requiredRole;
+    requiredAttributeKey = full.requiredAttributeKey === ethers.ZeroHash ? "" : full.requiredAttributeKey;
+    requiredAttributeValue = full.requiredAttributeValue === ethers.ZeroHash ? "" : full.requiredAttributeValue;
+    approver1 = full.approver1 === ethers.ZeroAddress ? "" : String(full.approver1).toLowerCase();
+    approver2 = full.approver2 === ethers.ZeroAddress ? "" : String(full.approver2).toLowerCase();
+  } catch (error) {
+    logger.warn("Could not read full resource details from chain during indexing", { resourceId, error });
+  }
+
   await ResourceRecord.findOneAndUpdate(
     { resourceId },
     {
-      $setOnInsert: {
-        resourceId,
+      $set: {
         owner,
         sensitivityLevel: SENSITIVITY_LEVELS[sensitivityLevelRaw] ?? "Normal",
-        requiredRole: "",
-        requiredAttributeKey: "",
-        requiredAttributeValue: "",
-        approver1: "",
-        approver2: "",
+        requiredRole,
+        requiredAttributeKey,
+        requiredAttributeValue,
+        approver1,
+        approver2,
+      },
+      $setOnInsert: {
+        resourceId,
         registeredAt: new Date(),
       },
     },
