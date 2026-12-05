@@ -1,0 +1,16 @@
+process.env.NODE_ENV = "test";
+process.env.PORT = "4001";
+process.env.MONGO_URI = "mongodb://127.0.0.1:27017/trustchain_test";
+process.env.RPC_URL = "http://127.0.0.1:18545";
+process.env.WS_RPC_URL = "ws://127.0.0.1:18545";
+process.env.IDENTITY_CONTRACT_ADDRESS = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+process.env.CREDENTIAL_CONTRACT_ADDRESS = "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512";
+process.env.ACCESS_CONTROL_CONTRACT_ADDRESS = "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0";
+process.env.JWT_SECRET = "test_jwt_secret_at_least_32_characters_long";
+process.env.JWT_EXPIRY = "15m";
+process.env.REFRESH_TOKEN_EXPIRY = "8h";
+process.env.SIWE_DOMAIN = "localhost";
+process.env.SIWE_URI = "http://localhost:5173";
+process.env.SERVER_SALT = "test_server_salt_at_least_32_characters_long";
+process.env.PINATA_JWT = "x".repeat(120);
+process.env.ALLOWED_ORIGINS = "http://localhost:5173";

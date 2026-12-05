@@ -12,6 +12,7 @@
     "contracts:compile": "pnpm --filter contracts compile",
     "contracts:test": "pnpm --filter contracts test",
     "contracts:node": "pnpm --filter contracts node",
+    "test": "pnpm --filter contracts test && pnpm --filter backend test && pnpm --filter frontend test",
     "lint": "pnpm -r lint",
     "format": "prettier --write \"**/*.{ts,tsx,js,json,md,sol}\""
   },
