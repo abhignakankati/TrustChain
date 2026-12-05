@@ -1,9 +1,12 @@
 import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { ethers } from "ethers";
-import { issueNonce, verifySiweSignature } from "../services/authService.js";
+import jwt from "jsonwebtoken";
+import { issueNonce, verifySiweSignature, refreshAuthSession, revokeSession } from "../services/authService.js";
 import { nonceLimiter } from "../middleware/rateLimiters.js";
 import { logger } from "../config/logger.js";
+import { env } from "../config/env.js";
+import { RevokedToken } from "../models/RevokedToken.js";
 
 const router = Router();
 
@@ -40,7 +43,7 @@ const verifyRequestSchema = z.object({
 /**
  * POST /api/auth/verify
  * Body: { message: string, signature: string }
- * Verifies a signed SIWE message and issues a JWT on success.
+ * Verifies a signed SIWE message and issues a short-lived JWT + rotating refresh token.
  */
 router.post("/verify", async (req: Request, res: Response) => {
   const parsed = verifyRequestSchema.safeParse(req.body);
@@ -55,7 +58,83 @@ router.post("/verify", async (req: Request, res: Response) => {
     return res.status(401).json({ error: result.error });
   }
 
-  res.json({ token: result.token, address: result.address });
+  res.json({ token: result.token, refreshToken: result.refreshToken, address: result.address });
+});
+
+const refreshRequestSchema = z.object({
+  refreshToken: z.string().min(1),
+});
+
+/**
+ * POST /api/auth/refresh
+ * Body: { refreshToken: string }
+ * Exchanges a valid refresh token for a fresh access token and rotated refresh token.
+ */
+router.post("/refresh", async (req: Request, res: Response) => {
+  const parsed = refreshRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  }
+
+  const result = await refreshAuthSession(parsed.data.refreshToken);
+  if (!result.success) {
+    return res.status(401).json({ error: result.error });
+  }
+
+  res.json({ token: result.token, refreshToken: result.refreshToken, address: result.address });
+});
+
+const logoutRequestSchema = z.object({
+  refreshToken: z.string().min(1).optional(),
+});
+
+/**
+ * POST /api/auth/logout
+ * Revokes the caller's current access token (jti denylist) and refresh token family.
+ */
+router.post("/logout", async (req: Request, res: Response) => {
+  const parsed = logoutRequestSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  }
+
+  const authHeader = req.headers.authorization;
+  const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : undefined;
+  const refreshToken = parsed.data.refreshToken;
+
+  if (!bearerToken && !refreshToken) {
+    return res.status(401).json({ error: "Authentication or refresh token required" });
+  }
+
+  let decoded: { sub?: string; jti?: string; fid?: string; exp?: number } | undefined;
+  if (bearerToken) {
+    try {
+      const payload = jwt.verify(bearerToken, env.JWT_SECRET);
+      if (typeof payload === "object" && payload !== null) {
+        decoded = payload as { sub?: string; jti?: string; fid?: string; exp?: number };
+        if (decoded.jti && (await RevokedToken.exists({ jti: decoded.jti }))) {
+          if (!refreshToken) {
+            return res.status(401).json({ error: "Token already revoked" });
+          }
+          decoded = undefined;
+        }
+      }
+    } catch {
+      if (!refreshToken) {
+        return res.status(401).json({ error: "Invalid token" });
+      }
+    }
+  }
+
+  await revokeSession({
+    jti: decoded?.jti,
+    fid: decoded?.fid,
+    address: decoded?.sub,
+    exp: decoded?.exp,
+    refreshToken,
+  });
+
+  res.json({ loggedOut: true });
 });
 
 export default router;

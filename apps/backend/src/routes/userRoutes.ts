@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { createRegistrationIntent } from "../services/userService.js";
 import { UserProfile } from "../models/UserProfile.js";
-import { requireAuth, requireRole } from "../middleware/auth.js";
+import { requireAuth, requireActiveIdentity, requireRole } from "../middleware/auth.js";
 
 const router = Router();
 
@@ -48,7 +48,7 @@ router.get("/me", requireAuth, async (req: Request, res: Response) => {
  * The admin still approves via their own wallet calling approveIdentity()
  * directly - this route only surfaces who's waiting.
  */
-router.get("/pending", requireAuth, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {
+router.get("/pending", requireAuth, requireActiveIdentity, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {
   const pending = await UserProfile.find({ status: "PendingApproval" });
   res.json(pending);
 });

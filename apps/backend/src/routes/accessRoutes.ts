@@ -11,7 +11,7 @@ const router = Router();
  * populated reactively from ResourceRegistered/ApproversUpdated events.
  * A frontend uses this to show "available resources to request access to."
  */
-router.get("/resources", requireAuth, async (_req: Request, res: Response) => {
+router.get("/resources", requireAuth, requireActiveIdentity, async (_req: Request, res: Response) => {
   const resources = await ResourceRecord.find();
   res.json(resources);
 });
@@ -20,7 +20,7 @@ router.get("/resources", requireAuth, async (_req: Request, res: Response) => {
  * GET /api/access/resources/:resourceId
  * Returns a single resource's indexed metadata.
  */
-router.get("/resources/:resourceId", requireAuth, async (req: Request, res: Response) => {
+router.get("/resources/:resourceId", requireAuth, requireActiveIdentity, async (req: Request, res: Response) => {
   const resource = await ResourceRecord.findOne({ resourceId: req.params.resourceId });
   if (!resource) {
     return res.status(404).json({ error: "Resource not found" });

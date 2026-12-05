@@ -53,7 +53,7 @@ router.post(
  * GET /api/credentials/mine
  * Returns credentials where the authenticated wallet is the subject.
  */
-router.get("/mine", requireAuth, async (req: Request, res: Response) => {
+router.get("/mine", requireAuth, requireActiveIdentity, async (req: Request, res: Response) => {
   const credentials = await CredentialRecord.find({ subject: req.user?.address });
   res.json(credentials);
 });
@@ -62,7 +62,7 @@ router.get("/mine", requireAuth, async (req: Request, res: Response) => {
  * GET /api/credentials/issued
  * Returns credentials where the authenticated wallet is the issuer.
  */
-router.get("/issued", requireAuth, requireRole("ISSUER_ROLE"), async (req: Request, res: Response) => {
+router.get("/issued", requireAuth, requireActiveIdentity, requireRole("ISSUER_ROLE"), async (req: Request, res: Response) => {
   const credentials = await CredentialRecord.find({ issuer: req.user?.address });
   res.json(credentials);
 });

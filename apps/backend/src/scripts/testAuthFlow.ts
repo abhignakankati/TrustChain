@@ -27,7 +27,7 @@ async function main() {
   const siweMessage = new SiweMessage({
     domain: "localhost",
     address: wallet.address,
-    statement: "Sign in to Blockchain IAM",
+    statement: "Sign in to TrustChain",
     uri: "http://localhost:4000",
     version: "1",
     chainId: 31337,
