@@ -1,8 +1,25 @@
 import { BrowserProvider, Contract, decodeBytes32String } from "ethers";
 import { CONTRACTS } from "@/lib/contracts";
 
-export interface Resource { resourceId: string; owner: string; sensitivityLevel: "Normal" | "Sensitive" | "Critical" }
-export interface AccessReq { resourceId: string; requester: string; status: "Pending" | "Granted" | "Denied"; currentlyGranted: boolean }
+export interface Resource {
+  resourceId: string;
+  owner: string;
+  sensitivityLevel: "Normal" | "Sensitive" | "Critical";
+  requiredRole?: string;
+  requiredAttributeKey?: string;
+  requiredAttributeValue?: string;
+  approver1?: string;
+  approver2?: string;
+}
+
+export interface AccessReq {
+  resourceId: string;
+  requester: string;
+  status: "Pending" | "Granted" | "Denied";
+  currentlyGranted: boolean;
+  requestedAt?: string;
+  decidedAt?: string | null;
+}
 
 export async function getAccessContract(withSigner = false) {
   const provider = new BrowserProvider(window.ethereum!);
@@ -12,5 +29,9 @@ export async function getAccessContract(withSigner = false) {
 
 /** Resource ids are bytes32; names registered as short strings decode back to readable text. */
 export function resourceName(id: string): string {
-  try { return decodeBytes32String(id); } catch { return `${id.slice(0, 10)}…`; }
+  try {
+    return decodeBytes32String(id);
+  } catch {
+    return `${id.slice(0, 10)}…`;
+  }
 }

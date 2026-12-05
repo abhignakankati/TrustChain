@@ -12,7 +12,7 @@ export function AdminPage() {
   const qc = useQueryClient();
   const { address } = useAuth();
   const { data: identity, isLoading: identityLoading, error: identityError } = useIdentity();
-  const [approved, setApproved] = useState<string[]>([]); // hides rows until the indexer catches up
+  const [approved, setApproved] = useState<string[]>([]);
 
   const isActiveAdmin = identity?.role === "admin" && identity?.status === "Active";
 
@@ -53,65 +53,78 @@ export function AdminPage() {
   });
 
   if (identityLoading) {
-    return <p className="mx-auto max-w-3xl px-6 py-12 text-sm text-muted-foreground">Checking admin identity…</p>;
+    return <div className="tc-page text-sm text-muted-foreground">Checking admin identity…</div>;
   }
 
   if (identityError) {
-    return <p className="mx-auto max-w-3xl px-6 py-12 text-sm text-destructive">{errMsg(identityError)}</p>;
+    return (
+      <div className="tc-page">
+        <div role="alert" className="tc-alert-error">{errMsg(identityError)}</div>
+      </div>
+    );
   }
 
   if (identity && identity.role !== "admin") {
-    return <p className="mx-auto max-w-3xl px-6 py-12 text-destructive">This page is for administrators only.</p>;
+    return (
+      <div className="tc-page">
+        <div role="alert" className="tc-alert-error">This page is for administrators only.</div>
+      </div>
+    );
   }
 
   if (identity && identity.role === "admin" && identity.status !== "Active") {
     const canSelfActivate = identity.status === "None" || identity.status === "Pending";
     return (
-      <div className="mx-auto max-w-2xl px-6 py-12">
-        <h1 className="text-3xl font-semibold tracking-tight">Activate admin identity</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Your wallet holds <code className="font-mono">ADMIN_ROLE</code>, but its on-chain identity status is{" "}
-          <strong>{identity.status}</strong>. Zero Trust checks require an Active on-chain identity before viewing
-          pending approvals.
-        </p>
-        {activateAdmin.error && <p className="mt-4 text-sm text-destructive">{errMsg(activateAdmin.error)}</p>}
-        {canSelfActivate ? (
-          <Button className="mt-6" disabled={activateAdmin.isPending} onClick={() => activateAdmin.mutate()}>
-            {activateAdmin.isPending ? "Activating in MetaMask…" : "Register & activate admin identity"}
-          </Button>
-        ) : (
-          <p className="mt-4 text-sm text-destructive">
-            This admin identity is {identity.status.toLowerCase()} and cannot be self-activated.
+      <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
+        <div className="tc-card space-y-4">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Activate admin identity</h1>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Your wallet holds <code className="font-mono">ADMIN_ROLE</code>, but its on-chain identity status is{" "}
+            <strong>{identity.status}</strong>. Zero Trust checks require an Active on-chain identity before viewing
+            pending approvals.
           </p>
-        )}
+          {activateAdmin.error && <div role="alert" className="tc-alert-error">{errMsg(activateAdmin.error)}</div>}
+          {canSelfActivate ? (
+            <Button disabled={activateAdmin.isPending} onClick={() => activateAdmin.mutate()}>
+              {activateAdmin.isPending ? "Activating in MetaMask…" : "Register & activate admin identity"}
+            </Button>
+          ) : (
+            <div role="alert" className="tc-alert-error">
+              This admin identity is {identity.status.toLowerCase()} and cannot be self-activated.
+            </div>
+          )}
+        </div>
       </div>
     );
   }
 
   const rows = (pending.data ?? []).filter((p) => p.walletAddress && !approved.includes(p.walletAddress));
   return (
-    <div className="mx-auto max-w-4xl px-6 py-12">
-      <h1 className="text-3xl font-semibold tracking-tight">Pending approvals</h1>
-      <p className="mt-2 text-sm text-muted-foreground">Approving sends a transaction from your wallet to the IdentityContract.</p>
+    <div className="tc-page space-y-6">
+      <div>
+        <h1 className="text-3xl font-semibold tracking-tight">Pending approvals</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Approving sends a transaction from your wallet to the IdentityContract.
+        </p>
+      </div>
 
-      {approve.error && <p className="mt-4 text-sm text-destructive">{errMsg(approve.error)}</p>}
-      {pending.error && (
-        <div role="alert" className="mt-6 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          {errMsg(pending.error)}
-        </div>
-      )}
-      {pending.isLoading && <p className="mt-8 text-sm text-muted-foreground">Loading…</p>}
+      {approve.error && <div role="alert" className="tc-alert-error">{errMsg(approve.error)}</div>}
+      {pending.error && <div role="alert" className="tc-alert-error">{errMsg(pending.error)}</div>}
+      {pending.isLoading && <p className="text-sm text-muted-foreground">Loading pending registrations…</p>}
       {pending.data && rows.length === 0 && (
-        <div className="mt-8 rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-          No one is waiting for approval.
-        </div>
+        <div className="tc-card text-center text-sm text-muted-foreground">No one is waiting for approval.</div>
       )}
 
-      <ul className="mt-6 space-y-3">
+      <ul className="space-y-3">
         {rows.map((p) => (
-          <li key={p._id} className="flex items-center justify-between gap-4 rounded-lg border border-border bg-card p-4">
-            <div className="min-w-0">
-              <p className="font-medium">{p.name} <span className="text-sm font-normal text-muted-foreground">· {p.email}</span></p>
+          <li
+            key={p._id}
+            className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-5 shadow-xs"
+          >
+            <div className="min-w-0 space-y-1">
+              <p className="font-semibold text-foreground">
+                {p.name} <span className="text-sm font-normal text-muted-foreground">· {p.email}</span>
+              </p>
               <p className="truncate font-mono text-xs text-muted-foreground">{p.walletAddress}</p>
               {p.department && <p className="text-xs text-muted-foreground">{p.department}</p>}
             </div>

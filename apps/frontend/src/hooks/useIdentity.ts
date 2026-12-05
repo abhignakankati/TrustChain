@@ -36,6 +36,10 @@ export function errMsg(err: unknown): string {
     return `${raw} — If you restarted the local Hardhat node, open MetaMask → Settings → Advanced → "Clear activity tab data" to reset its cached nonce, then retry.`;
   }
 
+  if (/resource does not exist/i.test(raw)) {
+    return `${raw} — This resource is in MongoDB from an earlier Hardhat session and has not been registered on the current blockchain yet. Run seedResources.ts or register it on-chain below.`;
+  }
+
   return raw;
 }
 

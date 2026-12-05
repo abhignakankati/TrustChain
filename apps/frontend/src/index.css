@@ -27,6 +27,8 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-accent-bg: var(--accent-bg);
+  --color-accent-border: var(--accent-border);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -50,8 +52,7 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Teal/slate palette for a trust-and-verification-focused IAM system,
-   deliberately not the generic AI-default cream+terracotta or purple/violet. */
+/* Teal/slate palette for TrustChain decentralized identity & Zero Trust UI */
 :root {
   --background: oklch(0.98 0.004 247);
   --foreground: oklch(0.21 0.02 258);
@@ -59,19 +60,21 @@
   --card-foreground: oklch(0.21 0.02 258);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.21 0.02 258);
-  --primary: oklch(0.55 0.1 195);
+  --primary: oklch(0.49 0.11 195);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.95 0.006 247);
   --secondary-foreground: oklch(0.21 0.02 258);
   --muted: oklch(0.95 0.006 247);
-  --muted-foreground: oklch(0.52 0.02 258);
+  --muted-foreground: oklch(0.5 0.02 258);
   --accent: oklch(0.94 0.04 190);
-  --accent-foreground: oklch(0.3 0.06 195);
-  --destructive: oklch(0.58 0.22 27);
+  --accent-bg: oklch(0.96 0.025 190);
+  --accent-border: oklch(0.84 0.06 192);
+  --accent-foreground: oklch(0.28 0.06 195);
+  --destructive: oklch(0.56 0.21 27);
   --border: oklch(0.9 0.008 247);
   --input: oklch(0.9 0.008 247);
-  --ring: oklch(0.55 0.1 195);
-  --chart-1: oklch(0.55 0.1 195);
+  --ring: oklch(0.49 0.11 195);
+  --chart-1: oklch(0.49 0.11 195);
   --chart-2: oklch(0.6 0.12 165);
   --chart-3: oklch(0.65 0.15 70);
   --chart-4: oklch(0.6 0.2 25);
@@ -79,12 +82,12 @@
   --radius: 0.625rem;
   --sidebar: oklch(0.99 0.002 247);
   --sidebar-foreground: oklch(0.21 0.02 258);
-  --sidebar-primary: oklch(0.55 0.1 195);
+  --sidebar-primary: oklch(0.49 0.11 195);
   --sidebar-primary-foreground: oklch(0.99 0 0);
   --sidebar-accent: oklch(0.94 0.04 190);
-  --sidebar-accent-foreground: oklch(0.3 0.06 195);
+  --sidebar-accent-foreground: oklch(0.28 0.06 195);
   --sidebar-border: oklch(0.9 0.008 247);
-  --sidebar-ring: oklch(0.55 0.1 195);
+  --sidebar-ring: oklch(0.49 0.11 195);
 }
 
 .dark {
@@ -101,6 +104,8 @@
   --muted: oklch(0.28 0.016 258);
   --muted-foreground: oklch(0.65 0.015 258);
   --accent: oklch(0.3 0.05 195);
+  --accent-bg: oklch(0.25 0.035 195);
+  --accent-border: oklch(0.38 0.06 195);
   --accent-foreground: oklch(0.88 0.05 190);
   --destructive: oklch(0.65 0.2 25);
   --border: oklch(1 0 0 / 10%);
@@ -137,5 +142,31 @@
 
   html {
     @apply font-sans;
+  }
+}
+
+@layer components {
+  .tc-page {
+    @apply mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:py-12;
+  }
+
+  .tc-card {
+    @apply rounded-xl border border-border bg-card p-6 shadow-xs;
+  }
+
+  .tc-input {
+    @apply mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground transition-colors outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-ring/20 disabled:opacity-60;
+  }
+
+  .tc-label {
+    @apply block text-sm font-medium text-foreground;
+  }
+
+  .tc-alert-error {
+    @apply rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive;
+  }
+
+  .tc-alert-success {
+    @apply rounded-lg border border-accent-border bg-accent-bg px-4 py-3 text-sm text-accent-foreground;
   }
 }

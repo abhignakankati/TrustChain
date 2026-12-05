@@ -17,7 +17,13 @@ export const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString() :
 export function StatusBadge({ status }: { status: string }) {
   const ok = status === "Active";
   return (
-    <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${ok ? "bg-accent text-accent-foreground" : "bg-destructive/10 text-destructive"}`}>
+    <span
+      className={`rounded-md border px-2 py-0.5 text-xs font-medium ${
+        ok
+          ? "border-accent-border bg-accent-bg text-accent-foreground"
+          : "border-destructive/30 bg-destructive/10 text-destructive"
+      }`}
+    >
       {status}
     </span>
   );

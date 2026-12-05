@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/context/AuthContext";
 import { Header } from "@/components/layout/Header";
 
@@ -10,6 +12,19 @@ function createFakeJwt(sub: string): string {
     JSON.stringify({ sub, jti: "test-jti", exp: Math.floor(Date.now() / 1000) + 900 })
   );
   return `${header}.${payload}.sig`;
+}
+
+function renderHeader() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <AuthProvider>
+          <Header />
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
 }
 
 describe("Header and AuthContext MetaMask behavior", () => {
@@ -36,11 +51,7 @@ describe("Header and AuthContext MetaMask behavior", () => {
   });
 
   it("renders TrustChain branding instead of Blockchain IAM", async () => {
-    render(
-      <AuthProvider>
-        <Header />
-      </AuthProvider>
-    );
+    renderHeader();
 
     expect(screen.getByText("TrustChain")).toBeInTheDocument();
     expect(screen.queryByText(/Blockchain IAM/i)).not.toBeInTheDocument();
@@ -53,11 +64,7 @@ describe("Header and AuthContext MetaMask behavior", () => {
       return null;
     });
 
-    render(
-      <AuthProvider>
-        <Header />
-      </AuthProvider>
-    );
+    renderHeader();
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/Wrong network detected/i);
@@ -77,11 +84,7 @@ describe("Header and AuthContext MetaMask behavior", () => {
     const addr2 = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
     localStorage.setItem("iam_jwt", createFakeJwt(addr1.toLowerCase()));
 
-    render(
-      <AuthProvider>
-        <Header />
-      </AuthProvider>
-    );
+    renderHeader();
 
     expect(await screen.findByRole("button", { name: /Sign out/i })).toBeInTheDocument();
 
@@ -94,13 +97,8 @@ describe("Header and AuthContext MetaMask behavior", () => {
     });
     expect(localStorage.getItem("iam_jwt")).toBeNull();
 
-    // Sign in again and test chainChanged
     localStorage.setItem("iam_jwt", createFakeJwt(addr1.toLowerCase()));
-    const { unmount } = render(
-      <AuthProvider>
-        <Header />
-      </AuthProvider>
-    );
+    const { unmount } = renderHeader();
 
     expect(await screen.findByRole("button", { name: /Sign out/i })).toBeInTheDocument();
     act(() => {
