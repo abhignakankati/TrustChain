@@ -185,6 +185,31 @@ export function AccessPage() {
     setAttribute.mutate();
   };
 
+  const syncResourceOnChain = useMutation({
+    mutationFn: async (res: Resource) => {
+      const c = await getAccessContract(true);
+      const owner = address ?? ZeroAddress;
+      const level = res.sensitivityLevel === "Critical" ? 2 : res.sensitivityLevel === "Sensitive" ? 1 : 0;
+      const a1 = level === 0 ? ZeroAddress : res.approver1 || owner;
+      const a2 = level === 2 ? res.approver2 || owner : ZeroAddress;
+      await (
+        await c.registerResource(
+          res.resourceId,
+          owner,
+          level,
+          res.requiredRole || ZeroHash,
+          res.requiredAttributeKey || ZeroHash,
+          res.requiredAttributeValue || ZeroHash,
+          a1,
+          a2
+        )
+      ).wait();
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["resources"] });
+    },
+  });
+
   const byResource = Object.fromEntries((mine.data ?? []).map((r) => [r.resourceId, r]));
   const approvals = (toApprove.data ?? []).filter((r) => !decided.includes(`${r.resourceId}:${r.requester}`));
   const grants = (activeGrants.data ?? []).filter((g) => !revokedKeys.includes(`${g.resourceId}:${g.requester}`));
@@ -200,9 +225,9 @@ export function AccessPage() {
         </p>
       </div>
 
-      {(request.error || decide.error || revoke.error) && (
+      {(request.error || decide.error || revoke.error || syncResourceOnChain.error) && (
         <div role="alert" className="tc-alert-error">
-          {errMsg(request.error ?? decide.error ?? revoke.error)}
+          {errMsg(request.error ?? decide.error ?? revoke.error ?? syncResourceOnChain.error)}
         </div>
       )}
 
@@ -278,6 +303,11 @@ export function AccessPage() {
                         Policy gated
                       </span>
                     )}
+                    {res.onChainExists === false && (
+                      <span className="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+                        Not on active chain
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {HINT[res.sensitivityLevel]}
@@ -292,7 +322,22 @@ export function AccessPage() {
                   )}
                 </div>
 
-                {granted ? (
+                {res.onChainExists === false ? (
+                  isAdmin ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={syncResourceOnChain.isPending}
+                      onClick={() => syncResourceOnChain.mutate(res)}
+                    >
+                      {syncResourceOnChain.isPending && syncResourceOnChain.variables?.resourceId === res.resourceId
+                        ? "Registering…"
+                        : "Register on-chain"}
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">Awaiting admin registration</span>
+                  )
+                ) : granted ? (
                   <span className="rounded-md border border-accent-border bg-accent-bg px-3 py-1.5 text-xs font-semibold text-accent-foreground">
                     ✓ Access granted
                   </span>

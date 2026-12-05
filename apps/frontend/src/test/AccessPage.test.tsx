@@ -66,4 +66,33 @@ describe("AccessPage controls", () => {
     expect(screen.getByRole("button", { name: /Register resource/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Set attribute/i })).toBeInTheDocument();
   });
+
+  it("flags off-chain-only resources and offers Register on-chain to admins", async () => {
+    useIdentityMock.mockReturnValue({
+      data: { status: "Active", role: "admin" },
+      isLoading: false,
+      error: null,
+    });
+
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url === "/api/access/resources") {
+        return {
+          data: [
+            {
+              resourceId: encodeBytes32String("Public Wiki"),
+              owner: "0x1",
+              sensitivityLevel: "Normal",
+              onChainExists: false,
+            },
+          ],
+        };
+      }
+      return { data: [] };
+    });
+
+    renderWithQuery(<AccessPage />);
+
+    expect(await screen.findByText(/Not on active chain/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Register on-chain/i })).toBeInTheDocument();
+  });
 });

@@ -1,19 +1,44 @@
 import { Router, Request, Response } from "express";
+import { ethers } from "ethers";
 import { ResourceRecord } from "../models/ResourceRecord.js";
 import { AccessRequestRecord } from "../models/AccessRequestRecord.js";
 import { requireAuth, requireActiveIdentity, requireRole } from "../middleware/auth.js";
+import { env } from "../config/env.js";
+import { getChainHealth, loadAbi, provider } from "../services/blockchainListener.js";
 
 const router = Router();
 
 /**
  * GET /api/access/resources
- * Lists all registered resources. Backed by the off-chain index,
- * populated reactively from ResourceRegistered/ApproversUpdated events.
- * A frontend uses this to show "available resources to request access to."
+ * Lists all registered resources, annotated with live `onChainExists` status
+ * so the UI can flag stale off-chain rows left over from a local chain reset.
  */
 router.get("/resources", requireAuth, requireActiveIdentity, async (_req: Request, res: Response) => {
-  const resources = await ResourceRecord.find();
-  res.json(resources);
+  const resources = await ResourceRecord.find().lean();
+  const chainHealth = await getChainHealth();
+
+  if (chainHealth.status !== "connected") {
+    return res.json(resources.map((r) => ({ ...r, onChainExists: undefined })));
+  }
+
+  const accessContract = new ethers.Contract(
+    env.ACCESS_CONTROL_CONTRACT_ADDRESS,
+    loadAbi("AccessControlContract.json"),
+    provider
+  );
+
+  const annotated = await Promise.all(
+    resources.map(async (r) => {
+      try {
+        await accessContract.getResource(r.resourceId);
+        return { ...r, onChainExists: true };
+      } catch {
+        return { ...r, onChainExists: false };
+      }
+    })
+  );
+
+  res.json(annotated);
 });
 
 /**
@@ -40,9 +65,7 @@ router.get("/my-requests", requireAuth, requireActiveIdentity, async (req: Reque
 /**
  * GET /api/access/pending-for-me
  * Returns Pending access requests for resources where the authenticated
- * wallet is a designated approver (approver1 or approver2). This is why
- * ResourceRecord indexes approvers - "am I an approver for this resource"
- * isn't otherwise queryable off-chain without it.
+ * wallet is a designated approver (approver1 or approver2).
  */
 router.get("/pending-for-me", requireAuth, requireActiveIdentity, async (req: Request, res: Response) => {
   const address = req.user?.address;

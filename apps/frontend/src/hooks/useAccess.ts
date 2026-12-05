@@ -10,6 +10,7 @@ export interface Resource {
   requiredAttributeValue?: string;
   approver1?: string;
   approver2?: string;
+  onChainExists?: boolean;
 }
 
 export interface AccessReq {
