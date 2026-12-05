@@ -1,15 +1,22 @@
 import { ethers } from "hardhat";
+import dotenv from "dotenv";
+import path from "path";
 
 /**
  * Registers demo resources across Normal, Sensitive, and Critical tiers
  * (admin = Hardhat account #0). Safe to re-run (skips already-registered ids).
- * Usage: ACCESS_ADDRESS=0x.. APPROVER=0x.. [APPROVER2=0x..] npx hardhat run scripts/seedResources.ts --network localhost
+ * Usage: [ACCESS_ADDRESS=0x..] [APPROVER=0x..] [APPROVER2=0x..] npx hardhat run scripts/seedResources.ts --network localhost
  */
 async function main() {
-  const { ACCESS_ADDRESS, APPROVER, APPROVER2 } = process.env;
-  if (!ACCESS_ADDRESS || !APPROVER) throw new Error("Set ACCESS_ADDRESS and APPROVER");
+  dotenv.config({ path: path.resolve(__dirname, "../../apps/backend/.env") });
 
   const signers = await ethers.getSigners();
+  const ACCESS_ADDRESS = process.env.ACCESS_ADDRESS || process.env.ACCESS_CONTROL_CONTRACT_ADDRESS;
+  const APPROVER = process.env.APPROVER || signers[1]?.address;
+  const APPROVER2 = process.env.APPROVER2;
+
+  if (!ACCESS_ADDRESS || !APPROVER) throw new Error("Set ACCESS_ADDRESS (or ACCESS_CONTROL_CONTRACT_ADDRESS) and APPROVER");
+
   const admin = signers[0];
   const fallbackSecondApprover =
     APPROVER.toLowerCase() !== admin.address.toLowerCase() ? admin.address : signers[2]?.address ?? admin.address;
