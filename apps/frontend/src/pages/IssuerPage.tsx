@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { isAddress } from "ethers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -18,6 +18,7 @@ export function IssuerPage() {
   const [step, setStep] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [revoked, setRevoked] = useState<string[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [formKey, setFormKey] = useState(0); // remounts the file input after a successful issue
 
   const issued = useQuery<Cred[]>({
@@ -42,7 +43,9 @@ export function IssuerPage() {
       await tx.wait();
     },
     onSuccess: () => {
-      setSubject(""); setType(""); setExpires(""); setFile(null); setFormKey((k) => k + 1);
+      setSubject(""); setType(""); setExpires(""); setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setFormKey((k) => k + 1);
       qc.invalidateQueries({ queryKey: ["issued"] });
     },
     onSettled: () => setStep(null),
@@ -86,7 +89,7 @@ export function IssuerPage() {
             <input type="date" className={input} value={expires} onChange={(e) => setExpires(e.target.value)} disabled={!!step} />
           </label>
           <label className="block text-sm font-medium">Document (PDF, PNG, JPEG, WebP)
-            <input key={formKey} type="file" accept=".pdf,image/png,image/jpeg,image/webp" className={input} onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={!!step} />
+            <input ref={fileInputRef} key={formKey} type="file" accept=".pdf,image/png,image/jpeg,image/webp" className={input} onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={!!step} />
           </label>
         </div>
         {step && <p className="text-sm font-medium text-primary">{step}</p>}

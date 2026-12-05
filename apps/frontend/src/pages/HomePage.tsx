@@ -6,7 +6,7 @@ export function HomePage() {
   return (
     <div className="mx-auto max-w-6xl px-6 py-16">
       <h1 className="text-4xl font-semibold tracking-tight">
-        Blockchain-Based Identity and Access Management
+        TrustChain — Decentralized Identity &amp; Zero Trust Security
       </h1>
       <p className="mt-4 max-w-2xl text-muted-foreground">
         Secure credential verification and controlled resource access,
