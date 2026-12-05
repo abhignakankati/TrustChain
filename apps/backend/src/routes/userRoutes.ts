@@ -33,7 +33,7 @@ router.post("/register-intent", async (req: Request, res: Response) => {
  * Returns the profile linked to the authenticated wallet, if any.
  */
 router.get("/me", requireAuth, async (req: Request, res: Response) => {
-  const profile = await UserProfile.findOne({ walletAddress: req.user?.address });
+  const profile = await UserProfile.findOne({ walletAddress: req.user?.address }).sort({ createdAt: -1 });
 
   if (!profile) {
     return res.status(404).json({ error: "No profile linked to this wallet yet" });

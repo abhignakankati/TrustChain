@@ -18,6 +18,14 @@ async function main() {
   const identityAddress = await identityContract.getAddress();
   console.log("✅ IdentityContract deployed to:", identityAddress);
 
+  // Bootstrap deployer's own identity so Zero Trust active-identity checks pass for admin
+  if (!(await identityContract.isActive(deployer.address))) {
+    const adminRefHash = ethers.keccak256(ethers.toUtf8Bytes("bootstrap-admin"));
+    await (await identityContract.registerIdentity(adminRefHash)).wait();
+    await (await identityContract.approveIdentity(deployer.address)).wait();
+    console.log("✅ Bootstrap admin identity registered and approved:", deployer.address);
+  }
+
   // 2. Deploy CredentialContract, pointing at IdentityContract
   const CredentialContractFactory = await ethers.getContractFactory("CredentialContract");
   const credentialContract = await CredentialContractFactory.deploy(identityAddress);
