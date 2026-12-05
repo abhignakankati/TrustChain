@@ -214,3 +214,13 @@ Finish Module 6 exactly where it left off:
 2. Build `POST /api/users/register-intent`, `GET /api/users/me`, `GET /api/users/pending` (admin-only), `POST /api/users/:id/approve` (admin-only, triggers nothing directly — admin still approves via their own wallet; this route may simply surface the on-chain call's needed parameters)
 3. Verify end-to-end: submit a profile → compute hash → simulate the on-chain `registerIdentity` call (as done in Module 4's live test) → confirm MongoDB profile status transitions correctly → simulate `approveIdentity` → confirm final `Active` status
 4. Document, commit, PR, merge — same cycle as every prior module
+
+---
+
+## 9. Milestone M0 — Zero Trust Coverage, Token Rotation, Resilience, and Test Harness (`fix/zero-trust-coverage`)
+
+- Enforced live `requireActiveIdentity` across `GET /api/access/resources`, `GET /api/access/resources/:resourceId`, `GET /api/credentials/mine`, `GET /api/credentials/issued`, and `GET /api/users/pending`, paired with an explicit `ZERO_TRUST_ALLOWLIST` and an Express 5 route-enumeration test (`routeCoverage.test.ts`).
+- Shortened access JWT default TTL to `15m` with `jti` denylist revocation (`POST /api/auth/logout`) and added `8h` rotating refresh tokens (`POST /api/auth/refresh`) with hash-at-rest storage and family-wide revocation on token reuse.
+- Hardened `blockchainListener.ts` with a pre-flight `fetch` RPC probe (`getChainHealth`) and single-timer exponential backoff (`5s`–`60s`) so the backend starts cleanly when the RPC node is down, and extended `GET /health` with `database` and `chain` status.
+- Updated the frontend (`AuthContext.tsx`, `api.ts`, `Header.tsx`, `HomePage.tsx`, `IssuerPage.tsx`, `index.html`) for TrustChain branding, automatic sign-out on `accountsChanged`/`chainChanged`, `wallet_switchEthereumChain` prompt on wrong network, single-flight token refresh, and explicit file input reset.
+- Added Vitest + Supertest + `mongodb-memory-server` (backend) and Vitest + React Testing Library (frontend) plus root `pnpm test`. See [module-12-zero-trust-coverage.md](./module-12-zero-trust-coverage.md).

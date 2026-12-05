@@ -1,4 +1,6 @@
-# Blockchain-Based Identity and Access Management (IAM) System
+# TrustChain — Decentralized Identity & Zero Trust Security Framework
+
+> Originally scaffolded as *Blockchain-Based Identity and Access Management (IAM) System*.
 
 A blockchain-based Identity and Access Management system for secure credential
 verification and controlled resource access, built as a production-quality
@@ -70,4 +72,4 @@ TBD
 - [x] Module 9: Delegated Verification API — full lifecycle verified live, no auth required for external verifiers
 - [x] Module 10: Audit Log Query API — fixed a real case-sensitivity bug, verified live
 - [x] Module 11: Security Hardening — resilience fix (avoided reconnect storm), rate limiting, validation fixes, dependency audit (0 vulns in production deps)
-- [ ] Module 12: Frontend
+- [x] Module 12 (M0): Zero Trust route coverage, 15m JWT + rotating refresh tokens & `jti` revocation, MetaMask event reactivity & network prompt, RPC resilience + `/health`, TrustChain rebrand, and Vitest test harnesses (`85` contract + `8` backend + `3` frontend tests)
