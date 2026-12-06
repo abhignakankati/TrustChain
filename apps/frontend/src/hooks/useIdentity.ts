@@ -1,45 +1,71 @@
 import { useQuery } from "@tanstack/react-query";
-import { BrowserProvider, Contract } from "ethers";
-import { CONTRACTS } from "@/lib/contracts";
 import { useAuth } from "@/context/AuthContext";
+import {
+  formatChainError,
+  getIdentityContract,
+  readIdentityOnChain,
+} from "@/chain/contracts";
+import { recordZeroTrustCheck } from "@/hooks/useZeroTrustChecks";
+import { IS_DEMO_MODE } from "@/api/client";
+import type { IdentityStatus, Role } from "@/api/schemas";
 
-export type IdentityStatus = "None" | "Pending" | "Active" | "Suspended" | "Revoked";
-export type Role = "admin" | "issuer" | "verifier" | "user";
-
-const STATUSES: IdentityStatus[] = ["None", "Pending", "Active", "Suspended", "Revoked"];
-
-/** Contract handle: read-only via the wallet's provider, or signer-backed for transactions. */
-export async function getIdentityContract(withSigner = false) {
-  const provider = new BrowserProvider(window.ethereum!);
-  const runner = withSigner ? await provider.getSigner() : provider;
-  return new Contract(CONTRACTS.identity.address, CONTRACTS.identity.abi, runner);
-}
+export type { IdentityStatus, Role };
+export { getIdentityContract };
 
 export function errMsg(err: unknown): string {
-  const e = err as { shortMessage?: string; message?: string; response?: { data?: { error?: unknown } } };
-  const apiErr = e.response?.data?.error;
-  if (apiErr) return typeof apiErr === "string" ? apiErr : JSON.stringify(apiErr);
-  return e.shortMessage ?? e.message ?? "Something went wrong";
+  return formatChainError(err);
 }
 
-/** Reads this wallet's on-chain status and role. The contract is the source of truth. */
+/** Reads this wallet's on-chain status and held roles. The contract is the source of truth. */
 export function useIdentity() {
-  const { address } = useAuth();
-  return useQuery({
+  const { address, activeRoleOverride } = useAuth();
+  const query = useQuery({
     queryKey: ["identity", address],
     enabled: !!address,
     refetchInterval: 5000,
     queryFn: async () => {
-      const c = await getIdentityContract();
-      const id = await c.getIdentity(address);
-      const status = STATUSES[Number(id.status)];
-      const [isAdmin, isIssuer, isVerifier] = await Promise.all([
-        c.ADMIN_ROLE().then((r: string) => c.hasRole(r, address)),
-        c.ISSUER_ROLE().then((r: string) => c.hasRole(r, address)),
-        c.VERIFIER_ROLE().then((r: string) => c.hasRole(r, address)),
-      ]);
-      const role: Role = isAdmin ? "admin" : isIssuer ? "issuer" : isVerifier ? "verifier" : "user";
-      return { status, role };
+      if (!address) throw new Error("No wallet address");
+      try {
+        const result = await readIdentityOnChain(address);
+        recordZeroTrustCheck({
+          timestamp: result.checkedAt,
+          address,
+          status: result.status,
+          role: result.role,
+          passed: result.status === "Active",
+          latencyMs: result.latencyMs,
+          source: result.source,
+          detail: `Identity ${result.status} · Roles: ${result.roles.join(", ")}`,
+        });
+        return { status: result.status, role: result.role, roles: result.roles };
+      } catch (error) {
+        recordZeroTrustCheck({
+          timestamp: Date.now(),
+          address,
+          status: "Error",
+          passed: false,
+          latencyMs: 0,
+          source: IS_DEMO_MODE ? "mock" : "chain",
+          detail: formatChainError(error),
+        });
+        throw error;
+      }
     },
   });
+
+  const rawData = query.data;
+  if (!rawData) return query;
+
+  const heldRoles = rawData.roles ?? [rawData.role];
+  const resolvedRole =
+    activeRoleOverride && heldRoles.includes(activeRoleOverride) ? activeRoleOverride : rawData.role;
+
+  return {
+    ...query,
+    data: {
+      ...rawData,
+      role: resolvedRole,
+      roles: heldRoles,
+    },
+  };
 }

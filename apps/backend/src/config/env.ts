@@ -16,7 +16,8 @@ const envSchema = z.object({
   ACCESS_CONTROL_CONTRACT_ADDRESS: z.string().min(1, "ACCESS_CONTROL_CONTRACT_ADDRESS is required"),
 
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
-  JWT_EXPIRY: z.string().default("1h"),
+  JWT_EXPIRY: z.string().default("15m"),
+  REFRESH_TOKEN_EXPIRY: z.string().default("8h"),
 
   SIWE_DOMAIN: z.string().default("localhost"),
   SIWE_URI: z.string().default("http://localhost:4000"),

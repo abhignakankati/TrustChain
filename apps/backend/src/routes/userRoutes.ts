@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { createRegistrationIntent } from "../services/userService.js";
 import { UserProfile } from "../models/UserProfile.js";
-import { requireAuth, requireRole } from "../middleware/auth.js";
+import { requireAuth, requireActiveIdentity, requireRole } from "../middleware/auth.js";
 
 const router = Router();
 
@@ -33,7 +33,7 @@ router.post("/register-intent", async (req: Request, res: Response) => {
  * Returns the profile linked to the authenticated wallet, if any.
  */
 router.get("/me", requireAuth, async (req: Request, res: Response) => {
-  const profile = await UserProfile.findOne({ walletAddress: req.user?.address });
+  const profile = await UserProfile.findOne({ walletAddress: req.user?.address }).sort({ createdAt: -1 });
 
   if (!profile) {
     return res.status(404).json({ error: "No profile linked to this wallet yet" });
@@ -48,9 +48,18 @@ router.get("/me", requireAuth, async (req: Request, res: Response) => {
  * The admin still approves via their own wallet calling approveIdentity()
  * directly - this route only surfaces who's waiting.
  */
-router.get("/pending", requireAuth, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {
+router.get("/pending", requireAuth, requireActiveIdentity, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {
   const pending = await UserProfile.find({ status: "PendingApproval" });
   res.json(pending);
+});
+
+/**
+ * GET /api/users/all
+ * Admin-only: lists all registered user profiles across statuses.
+ */
+router.get("/all", requireAuth, requireActiveIdentity, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {
+  const users = await UserProfile.find().sort({ createdAt: -1 });
+  res.json(users);
 });
 
 export default router;

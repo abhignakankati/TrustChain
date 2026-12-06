@@ -2,6 +2,7 @@ import { randomBytes, createHash } from "crypto";
 import { ethers } from "ethers";
 import { DelegationGrant } from "../models/DelegationGrant.js";
 import { CredentialRecord } from "../models/CredentialRecord.js";
+import { VerificationEvent } from "../models/VerificationEvent.js";
 import { provider, loadAbi } from "./blockchainListener.js";
 import { env } from "../config/env.js";
 
@@ -10,20 +11,16 @@ function hashToken(token: string): string {
 }
 
 interface CreateGrantResult {
-  token: string; // shown to the caller exactly once - never stored raw
+  token: string;
   expiresAt: Date;
+  id: string;
 }
 
-/**
- * Creates a delegation grant for a credential. Only the credential's
- * subject or issuer may create one, matching the synopsis's "the student
- * or institution authorizes a third party" requirement. Returns the raw
- * token exactly once - only its hash is ever persisted.
- */
 export async function createDelegationGrant(
   credentialId: string,
   requesterAddress: string,
-  durationHours: number
+  durationHours: number,
+  disclosedClaimKeys?: string[]
 ): Promise<CreateGrantResult> {
   const record = await CredentialRecord.findOne({ credentialId });
   if (!record) {
@@ -39,14 +36,15 @@ export async function createDelegationGrant(
   const tokenHash = hashToken(token);
   const expiresAt = new Date(Date.now() + durationHours * 60 * 60 * 1000);
 
-  await DelegationGrant.create({
+  const created = await DelegationGrant.create({
     credentialId,
     grantedBy: requesterAddress,
     tokenHash,
     expiresAt,
+    disclosedClaimKeys: disclosedClaimKeys?.length ? disclosedClaimKeys : undefined,
   });
 
-  return { token, expiresAt };
+  return { token, expiresAt, id: created._id.toString() };
 }
 
 interface VerificationResult {
@@ -56,26 +54,38 @@ interface VerificationResult {
   subject?: string;
   issuedAt?: Date;
   expiresAt?: Date | null;
+  documentHash?: string;
+  merkleRoot?: string;
+  disclosedClaims?: Array<{ key: string; label: string; value: string }>;
   error?: string;
 }
 
-/**
- * Verifies a credential using a delegation token. Checks the token itself
- * (exists, not expired, not revoked) purely off-chain, but the actual
- * validity result always comes from a live on-chain isValid() call - the
- * token only grants permission to check, it never fabricates a result.
- */
-export async function verifyWithDelegationToken(token: string): Promise<VerificationResult> {
-  const tokenHash = createHash("sha256").update(token).digest("hex");
+export async function verifyWithDelegationToken(
+  token: string,
+  verifierAddress?: string
+): Promise<VerificationResult> {
+  const tokenHash = hashToken(token);
 
   const grant = await DelegationGrant.findOne({ tokenHash });
   if (!grant) {
     return { valid: false, error: "Invalid or unknown verification token" };
   }
   if (grant.revoked) {
+    await VerificationEvent.create({
+      credentialId: grant.credentialId,
+      valid: false,
+      error: "This verification link has been revoked",
+      verifierAddress,
+    }).catch(() => {});
     return { valid: false, error: "This verification link has been revoked" };
   }
   if (grant.expiresAt < new Date()) {
+    await VerificationEvent.create({
+      credentialId: grant.credentialId,
+      valid: false,
+      error: "This verification link has expired",
+      verifierAddress,
+    }).catch(() => {});
     return { valid: false, error: "This verification link has expired" };
   }
 
@@ -88,6 +98,22 @@ export async function verifyWithDelegationToken(token: string): Promise<Verifica
   const contract = new ethers.Contract(env.CREDENTIAL_CONTRACT_ADDRESS, abi, provider);
   const isValidOnChain: boolean = await contract.isValid(grant.credentialId);
 
+  const allClaims = record.claims ?? [];
+  const disclosedClaims =
+    grant.disclosedClaimKeys && grant.disclosedClaimKeys.length > 0
+      ? allClaims
+          .filter((c) => grant.disclosedClaimKeys!.includes(c.key))
+          .map(({ key, label, value }) => ({ key, label, value }))
+      : allClaims.map(({ key, label, value }) => ({ key, label, value }));
+
+  await VerificationEvent.create({
+    credentialId: record.credentialId,
+    credentialType: record.credentialType,
+    valid: isValidOnChain,
+    error: isValidOnChain ? undefined : "Credential revoked or expired on-chain",
+    verifierAddress,
+  }).catch(() => {});
+
   return {
     valid: isValidOnChain,
     credentialType: record.credentialType,
@@ -95,12 +121,12 @@ export async function verifyWithDelegationToken(token: string): Promise<Verifica
     subject: record.subject,
     issuedAt: record.issuedAt,
     expiresAt: record.expiresAt,
+    documentHash: record.documentHash,
+    merkleRoot: record.merkleRoot,
+    disclosedClaims,
   };
 }
 
-/**
- * Revokes a delegation grant early. Only the original granter may revoke.
- */
 export async function revokeDelegationGrant(credentialId: string, requesterAddress: string): Promise<void> {
   const result = await DelegationGrant.updateMany(
     { credentialId, grantedBy: requesterAddress, revoked: false },
@@ -110,4 +136,40 @@ export async function revokeDelegationGrant(credentialId: string, requesterAddre
   if (result.matchedCount === 0) {
     throw new Error("No active delegation grants found for this credential from this account");
   }
+}
+
+export async function revokeDelegationById(id: string, callerAddress: string, isAdmin: boolean): Promise<void> {
+  const grant = await DelegationGrant.findById(id);
+  if (!grant) {
+    throw new Error("Delegation grant not found");
+  }
+  if (!isAdmin && grant.grantedBy !== callerAddress.toLowerCase()) {
+    throw new Error("Only the granter or an admin may revoke this delegation link");
+  }
+  grant.revoked = true;
+  await grant.save();
+}
+
+export async function listDelegationGrants(filter: { grantedBy?: string; credentialId?: string } = {}) {
+  const query: Record<string, unknown> = {};
+  if (filter.grantedBy) query.grantedBy = filter.grantedBy.toLowerCase();
+  if (filter.credentialId) query.credentialId = filter.credentialId;
+
+  const grants = await DelegationGrant.find(query).sort({ createdAt: -1 }).lean();
+  const credIds = Array.from(new Set(grants.map((g) => g.credentialId)));
+  const creds = await CredentialRecord.find({ credentialId: { $in: credIds } })
+    .select("credentialId credentialType")
+    .lean();
+  const typeById = new Map(creds.map((c) => [c.credentialId, c.credentialType]));
+
+  return grants.map((g) => ({
+    id: g._id.toString(),
+    credentialId: g.credentialId,
+    credentialType: typeById.get(g.credentialId) ?? "Credential",
+    grantedBy: g.grantedBy,
+    expiresAt: g.expiresAt.toISOString(),
+    revoked: g.revoked,
+    createdAt: g.createdAt.toISOString(),
+    disclosedClaimKeys: g.disclosedClaimKeys ?? [],
+  }));
 }

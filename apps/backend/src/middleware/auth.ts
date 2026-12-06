@@ -8,6 +8,8 @@ declare global {
   namespace Express {
     interface User {
       address: string;
+      jti?: string;
+      fid?: string;
     }
   }
 }

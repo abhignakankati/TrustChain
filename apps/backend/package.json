@@ -8,7 +8,9 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "backfill": "tsx src/scripts/backfillEvents.ts"
+    "test": "vitest run",
+    "backfill": "tsx src/scripts/backfillEvents.ts",
+    "seed:demo": "tsx src/scripts/seedDemo.ts"
   },
   "license": "MIT",
   "dependencies": {
@@ -36,8 +38,12 @@
     "@types/node": "^26.1.1",
     "@types/passport": "^1.0.17",
     "@types/passport-jwt": "^4.0.1",
+    "@types/supertest": "^7.2.1",
     "axios": "^1.18.1",
+    "mongodb-memory-server": "^11.4.0",
+    "supertest": "^7.3.2",
     "tsx": "^4.23.1",
-    "typescript": "5.6.3"
+    "typescript": "5.6.3",
+    "vitest": "^5.1.2"
   }
 }

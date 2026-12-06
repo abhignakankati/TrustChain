@@ -14,6 +14,53 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const httpProvider = new ethers.JsonRpcProvider(env.RPC_URL);
 
+const INITIAL_RETRY_DELAY_MS = 5000;
+const MAX_RETRY_DELAY_MS = 60000;
+const RPC_PROBE_TIMEOUT_MS = 1500;
+
+let activeWsProvider: ethers.WebSocketProvider | null = null;
+let retryTimer: NodeJS.Timeout | null = null;
+let backfillTimer: NodeJS.Timeout | null = null;
+let retryDelayMs = INITIAL_RETRY_DELAY_MS;
+let isStopped = true;
+
+export interface ChainHealth {
+  status: "connected" | "disconnected";
+  blockNumber?: number;
+  error?: string;
+}
+
+/**
+ * Lightweight JSON-RPC probe using fetch so checking chain reachability never
+ * triggers Ethers' background network-detection retry loop when RPC is down.
+ */
+export async function getChainHealth(rpcUrl: string = env.RPC_URL): Promise<ChainHealth> {
+  try {
+    const response = await fetch(rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }),
+      signal: AbortSignal.timeout(RPC_PROBE_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      return { status: "disconnected", error: `HTTP ${response.status}` };
+    }
+
+    const body = (await response.json()) as { result?: string; error?: { message?: string } };
+    if (!body.result) {
+      return { status: "disconnected", error: body.error?.message ?? "Invalid RPC response" };
+    }
+
+    return { status: "connected", blockNumber: parseInt(body.result, 16) };
+  } catch (error) {
+    return {
+      status: "disconnected",
+      error: error instanceof Error ? error.message : "RPC unreachable",
+    };
+  }
+}
+
 interface TrackedContract {
   name: string;
   address: string;
@@ -159,18 +206,39 @@ async function handleResourceRegistered(details: Record<string, unknown>) {
 
   if (!resourceId || !owner) return;
 
+  let requiredRole = "";
+  let requiredAttributeKey = "";
+  let requiredAttributeValue = "";
+  let approver1 = "";
+  let approver2 = "";
+
+  try {
+    const abi = loadAbi("AccessControlContract.json");
+    const contract = new ethers.Contract(env.ACCESS_CONTROL_CONTRACT_ADDRESS, abi, httpProvider);
+    const full = await contract.getResource(resourceId);
+    requiredRole = full.requiredRole === ethers.ZeroHash ? "" : full.requiredRole;
+    requiredAttributeKey = full.requiredAttributeKey === ethers.ZeroHash ? "" : full.requiredAttributeKey;
+    requiredAttributeValue = full.requiredAttributeValue === ethers.ZeroHash ? "" : full.requiredAttributeValue;
+    approver1 = full.approver1 === ethers.ZeroAddress ? "" : String(full.approver1).toLowerCase();
+    approver2 = full.approver2 === ethers.ZeroAddress ? "" : String(full.approver2).toLowerCase();
+  } catch (error) {
+    logger.warn("Could not read full resource details from chain during indexing", { resourceId, error });
+  }
+
   await ResourceRecord.findOneAndUpdate(
     { resourceId },
     {
-      $setOnInsert: {
-        resourceId,
+      $set: {
         owner,
         sensitivityLevel: SENSITIVITY_LEVELS[sensitivityLevelRaw] ?? "Normal",
-        requiredRole: "",
-        requiredAttributeKey: "",
-        requiredAttributeValue: "",
-        approver1: "",
-        approver2: "",
+        requiredRole,
+        requiredAttributeKey,
+        requiredAttributeValue,
+        approver1,
+        approver2,
+      },
+      $setOnInsert: {
+        resourceId,
         registeredAt: new Date(),
       },
     },
@@ -304,6 +372,12 @@ async function recordEvent(
 }
 
 export async function runBackfill(): Promise<void> {
+  const health = await getChainHealth();
+  if (health.status !== "connected") {
+    logger.warn("Skipping backfill because RPC node is unreachable", { error: health.error });
+    return;
+  }
+
   for (const { name, address, abiPath } of trackedContracts) {
     const abi = loadAbi(abiPath);
     const contract = new ethers.Contract(address, abi, httpProvider);
@@ -323,44 +397,89 @@ export async function runBackfill(): Promise<void> {
   }
 }
 
-/**
- * Connection strategy (revised): a single WebSocket connection for live
- * delivery, with NO custom manual reconnect logic. An earlier version
- * attempted reconnect-with-backoff on socket close/error, but this fought
- * with Ethers' own internal JsonRpcApiProvider retry behavior (visible as
- * "JsonRpcProvider failed to detect network..." log lines that come from
- * Ethers itself, not our code) - the two independent retry mechanisms
- * triggered each other's event handlers, producing a connection storm
- * that reached dozens of concurrent sockets within seconds during testing.
- *
- * Rather than add further locking to fully tame an interaction with
- * library internals we don't control, the simpler and more robust design
- * is: let the WebSocket connection be best-effort for low-latency live
- * updates, and rely on a frequent periodic backfill (every 60 seconds) as
- * the actual correctness guarantee. Worst case, an event is caught up to
- * 60 seconds late instead of instantly - but this can never cascade or
- * storm, and is trivially simple to reason about. A simpler, slightly
- * slower design beat a cleverer, fragile one here.
- */
-function connectWebSocket(): void {
-  const provider = new ethers.WebSocketProvider(env.WS_RPC_URL);
-  for (const { name, address, abiPath } of trackedContracts) {
-    const abi = loadAbi(abiPath);
-    const contract = new ethers.Contract(address, abi, provider);
+function scheduleReconnect(): void {
+  if (isStopped || retryTimer) return;
 
-    contract.on("*", async (payload: ethers.ContractEventPayload) => {
-      const parsedLog = contract.interface.parseLog(payload.log);
-      if (!parsedLog) return;
+  const delay = retryDelayMs;
+  retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_DELAY_MS);
 
-      await recordEvent(name, parsedLog, payload.log);
-    });
+  logger.warn("Scheduling blockchain WebSocket reconnect", { delayMs: delay });
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    void connectWebSocketWithBackoff();
+  }, delay);
+}
+
+async function handleDisconnect(wsProvider: ethers.WebSocketProvider, reason: string): Promise<void> {
+  if (activeWsProvider !== wsProvider) return;
+  activeWsProvider = null;
+
+  logger.warn("Blockchain WebSocket disconnected", { reason });
+  try {
+    await wsProvider.destroy();
+  } catch {
+    // Ignore teardown errors on already-closed sockets
+  }
+  scheduleReconnect();
+}
+
+async function connectWebSocketWithBackoff(): Promise<void> {
+  if (isStopped || activeWsProvider) return;
+
+  const health = await getChainHealth();
+  if (health.status !== "connected") {
+    logger.warn("RPC node unreachable at listener connect; retrying with backoff", { error: health.error });
+    scheduleReconnect();
+    return;
   }
 
-  logger.info("WebSocket connection established for live event delivery (best-effort, no manual reconnect)");
+  try {
+    const wsProvider = new ethers.WebSocketProvider(env.WS_RPC_URL);
+    activeWsProvider = wsProvider;
+
+    const rawSocket = wsProvider.websocket as unknown as {
+      on?: (event: string, cb: (...args: unknown[]) => void) => void;
+    };
+    rawSocket?.on?.("error", (err) => {
+      void handleDisconnect(wsProvider, err instanceof Error ? err.message : "WebSocket error");
+    });
+    rawSocket?.on?.("close", () => {
+      void handleDisconnect(wsProvider, "WebSocket closed");
+    });
+    void wsProvider.on("error", (err) => {
+      void handleDisconnect(wsProvider, err instanceof Error ? err.message : "Provider error");
+    });
+
+    for (const { name, address, abiPath } of trackedContracts) {
+      const abi = loadAbi(abiPath);
+      const contract = new ethers.Contract(address, abi, wsProvider);
+
+      contract.on("*", async (payload: ethers.ContractEventPayload) => {
+        const parsedLog = contract.interface.parseLog(payload.log);
+        if (!parsedLog) return;
+
+        await recordEvent(name, parsedLog, payload.log);
+      });
+    }
+
+    retryDelayMs = INITIAL_RETRY_DELAY_MS;
+    logger.info("WebSocket connection established for live event delivery");
+
+    runBackfill().catch((error) => {
+      logger.error("Initial backfill after RPC connect failed", { error });
+    });
+  } catch (error) {
+    logger.warn("Failed to initialize WebSocket listener; retrying with backoff", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    activeWsProvider = null;
+    scheduleReconnect();
+  }
 }
 
 function startPeriodicBackfill(intervalMs: number): void {
-  setInterval(() => {
+  if (backfillTimer) return;
+  backfillTimer = setInterval(() => {
     runBackfill().catch((error) => {
       logger.error("Periodic safety-net backfill failed", { error });
     });
@@ -368,9 +487,32 @@ function startPeriodicBackfill(intervalMs: number): void {
 }
 
 export function startListening(): void {
-  connectWebSocket();
-  startPeriodicBackfill(60 * 1000); // every 60 seconds - the actual correctness guarantee
-  logger.info("Blockchain listener started (WebSocket best-effort + 60s periodic backfill as source of truth)");
+  isStopped = false;
+  retryDelayMs = INITIAL_RETRY_DELAY_MS;
+  void connectWebSocketWithBackoff();
+  startPeriodicBackfill(60 * 1000);
+  logger.info("Blockchain listener started (safe backoff + 60s periodic backfill)");
+}
+
+export async function stopListening(): Promise<void> {
+  isStopped = true;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  if (backfillTimer) {
+    clearInterval(backfillTimer);
+    backfillTimer = null;
+  }
+  if (activeWsProvider) {
+    const current = activeWsProvider;
+    activeWsProvider = null;
+    try {
+      await current.destroy();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
 }
 
 export { httpProvider as provider, trackedContracts, loadAbi, recordEvent };
