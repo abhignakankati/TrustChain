@@ -4,5 +4,103 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/features/admin/**/*.{ts,tsx}"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/user*", "@/features/issuer*", "@/features/verifier*", "@/features/public*"],
+                "message": "Admin workspace cannot import from other feature workspaces."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/features/user/**/*.{ts,tsx}"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/admin*", "@/features/issuer*", "@/features/verifier*", "@/features/public*"],
+                "message": "User workspace cannot import from other feature workspaces."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/features/issuer/**/*.{ts,tsx}"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/admin*", "@/features/user*", "@/features/verifier*", "@/features/public*"],
+                "message": "Issuer workspace cannot import from other feature workspaces."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/features/verifier/**/*.{ts,tsx}"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/admin*", "@/features/user*", "@/features/issuer*", "@/features/public*"],
+                "message": "Verifier workspace cannot import from other feature workspaces."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/features/public/**/*.{ts,tsx}"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/admin*", "@/features/user*", "@/features/issuer*", "@/features/verifier*"],
+                "message": "Public feature cannot import from authenticated workspaces."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/components/**/*.{ts,tsx}", "src/lib/**/*.{ts,tsx}"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/*"],
+                "message": "Shared components and lib helpers must stay feature-agnostic."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

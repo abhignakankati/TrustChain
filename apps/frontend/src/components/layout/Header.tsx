@@ -1,22 +1,57 @@
-import { Link, useLocation } from "react-router-dom";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Copy,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  ShieldCheck,
+  Wallet,
+} from "lucide-react";
+import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { useIdentity } from "@/hooks/useIdentity";
-import { Button } from "@/components/ui/button";
 import { EXPECTED_CHAIN_ID } from "@/lib/contracts";
+import { getShortcutHint } from "@/lib/format";
+import { MOCK_WALLET_PRESETS } from "@/chain/contracts";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { NetworkBadge } from "@/components/shared/NetworkBadge";
+import { RoleBadge } from "@/components/shared/RoleBadge";
+import { ThemeToggle } from "@/components/shared/ThemeToggle";
+import { ZeroTrustIndicator } from "@/components/shared/ZeroTrustIndicator";
+import { NotificationCenter } from "@/components/shared/NotificationCenter";
+import { DemoBadge } from "@/components/shared/DemoBadge";
+import { shortenHex } from "@/components/shared/AddressChip";
+import { WORKSPACE_META } from "./navigation";
+import { cn } from "@/lib/utils";
 
-function truncateAddress(address: string) {
-  return `${address.slice(0, 6)}...${address.slice(-4)}`;
-}
-
-const ROLE_LABELS: Record<string, string> = {
-  admin: "Admin",
-  issuer: "Issuer",
-  verifier: "Verifier",
-  user: "Member",
-};
-
-export function Header() {
-  const { pathname } = useLocation();
+export function Header({
+  sidebarCollapsed,
+  onToggleSidebar,
+  onOpenMobileNav,
+  onOpenCommandPalette,
+  showSidebarToggle = false,
+}: {
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
+  onOpenMobileNav?: () => void;
+  onOpenCommandPalette?: () => void;
+  showSidebarToggle?: boolean;
+}) {
+  const navigate = useNavigate();
   const {
     address,
     isAuthenticated,
@@ -24,140 +59,246 @@ export function Header() {
     chainId,
     isWrongNetwork,
     error,
+    isMockMode,
     connectAndSignIn,
+    connectDemoWallet,
     switchNetwork,
+    setActiveRoleOverride,
     signOut,
   } = useAuth();
   const { data: identity } = useIdentity();
+  const [copied, setCopied] = useState(false);
 
-  const navLinks = isAuthenticated
-    ? identity?.status === "Active"
-      ? [
-          { to: "/dashboard", label: "Dashboard" },
-          { to: "/credentials", label: "Credentials" },
-          { to: "/access", label: "Access" },
-          ...(identity.role === "issuer" ? [{ to: "/issuer", label: "Issue" }] : []),
-          ...(identity.role === "admin" ? [{ to: "/admin", label: "Admin" }] : []),
-        ]
-      : identity?.role === "admin"
-        ? [
-            { to: "/admin", label: "Admin" },
-            { to: "/access", label: "Access" },
-          ]
-        : identity?.status === "Pending"
-          ? [{ to: "/pending", label: "Pending status" }]
-          : identity?.status === "None"
-            ? [{ to: "/register", label: "Register" }]
-            : []
-    : [];
+  const shortcut = getShortcutHint("K");
+  const workspaceMeta = identity?.status === "Active" ? WORKSPACE_META[identity.role] : null;
+  const hasMultipleRoles = (identity?.roles.length ?? 0) > 1;
+
+  const copyAddress = async () => {
+    if (!address) return;
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+      toast.success("Wallet address copied");
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("Could not copy wallet address");
+    }
+  };
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-        <div className="flex items-center gap-6">
-          <Link to="/" className="flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-xs font-bold text-primary-foreground shadow-xs">
-              TC
-            </div>
-            <span className="text-lg font-semibold tracking-tight text-foreground">TrustChain</span>
-          </Link>
-
-          {navLinks.length > 0 && (
-            <nav aria-label="Main navigation" className="hidden items-center gap-1 md:flex">
-              {navLinks.map((item) => {
-                const active = pathname === item.to;
-                return (
-                  <Link
-                    key={item.to}
-                    to={item.to}
-                    className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-                      active
-                        ? "bg-accent-bg text-accent-foreground border border-accent-border"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                    }`}
-                  >
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </nav>
+      <div className="mx-auto flex max-w-full items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+        <div className="flex items-center gap-2.5">
+          {onOpenMobileNav && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="min-h-11 min-w-11 lg:hidden"
+              onClick={onOpenMobileNav}
+              aria-label="Open navigation menu"
+            >
+              <Menu className="size-4" />
+            </Button>
           )}
+
+          {showSidebarToggle && onToggleSidebar && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="hidden lg:inline-flex"
+              onClick={onToggleSidebar}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+            </Button>
+          )}
+
+          <Link
+            to="/"
+            className="flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
+              <ShieldCheck className="size-4" aria-hidden="true" />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-base font-semibold tracking-tight text-foreground sm:text-lg">TrustChain</span>
+              {workspaceMeta && (
+                <span
+                  className={cn(
+                    "hidden rounded-md border px-2 py-0.5 text-[11px] font-medium md:inline-flex",
+                    workspaceMeta.badgeTone
+                  )}
+                >
+                  {workspaceMeta.label}
+                </span>
+              )}
+              {isMockMode && <DemoBadge label="Demo" className="hidden sm:inline-flex" />}
+            </div>
+          </Link>
         </div>
 
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          {error && <span className="max-w-xs truncate text-xs text-destructive sm:text-sm">{error}</span>}
-
-          {chainId !== null && (
-            <span
-              title={`Connected EVM Chain ID: ${chainId}`}
-              className={`hidden items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium sm:inline-flex ${
-                isWrongNetwork
-                  ? "border-destructive/40 bg-destructive/10 text-destructive"
-                  : "border-border bg-secondary text-secondary-foreground"
-              }`}
+        <div className="flex items-center gap-2">
+          {onOpenCommandPalette && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onOpenCommandPalette}
+              className="hidden gap-2 text-muted-foreground md:inline-flex"
+              title={`Search & Command Palette (${shortcut})`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${isWrongNetwork ? "bg-destructive" : "bg-primary"}`} />
-              Chain {chainId}
+              <Search className="size-3.5" aria-hidden="true" />
+              <span>Search</span>
+              <kbd
+                aria-hidden="true"
+                className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+              >
+                {shortcut}
+              </kbd>
+            </Button>
+          )}
+
+          {error && (
+            <span className="hidden max-w-[200px] truncate text-xs text-danger-foreground xl:inline" title={error}>
+              {error}
             </span>
           )}
 
+          <NetworkBadge
+            chainId={chainId}
+            isWrongNetwork={isWrongNetwork}
+            onSwitchNetwork={switchNetwork}
+            className="hidden sm:inline-flex"
+          />
+
+          <ZeroTrustIndicator isAuthenticated={isAuthenticated} />
+          <NotificationCenter isAuthenticated={isAuthenticated} />
+          <ThemeToggle />
+
           {isAuthenticated && address ? (
             <div className="flex items-center gap-2">
-              {identity && (
-                <span className="hidden rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary sm:inline-block">
-                  {ROLE_LABELS[identity.role] ?? identity.role}
-                </span>
-              )}
-              <span className="rounded-md border border-accent-border bg-accent-bg px-3 py-1.5 font-mono text-xs text-accent-foreground sm:text-sm">
-                {truncateAddress(address)}
-              </span>
-              <Button variant="outline" size="sm" onClick={signOut}>
+              {identity && <RoleBadge role={identity.role} className="hidden md:inline-flex" />}
+
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-10 gap-1.5 border-accent-border bg-accent-bg font-mono text-xs text-accent-foreground sm:min-h-8"
+                    />
+                  }
+                >
+                  <Wallet className="size-3.5" aria-hidden="true" />
+                  <span>{shortenHex(address)}</span>
+                  <ChevronDown className="size-3 opacity-70" aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel className="space-y-1">
+                      <p className="text-xs font-medium text-foreground">
+                        {workspaceMeta ? workspaceMeta.label : "Connected Wallet"}
+                      </p>
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">{address}</p>
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={copyAddress}>
+                      <Copy className="size-4" />
+                      <span>{copied ? "Copied!" : "Copy wallet address"}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+
+                  {hasMultipleRoles && identity && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>Switch Held Role</DropdownMenuLabel>
+                        {identity.roles.map((r) => (
+                          <DropdownMenuItem
+                            key={r}
+                            onClick={() => {
+                              setActiveRoleOverride(r);
+                              navigate(WORKSPACE_META[r].home);
+                            }}
+                          >
+                            <ArrowLeftRight className="size-4" />
+                            <span>
+                              {WORKSPACE_META[r].label} {r === identity.role ? "(active)" : ""}
+                            </span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </>
+                  )}
+
+                  {isMockMode && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>Switch Demo Persona</DropdownMenuLabel>
+                        {Object.entries(MOCK_WALLET_PRESETS).map(([wallet, preset]) => (
+                          <DropdownMenuItem key={wallet} onClick={() => connectDemoWallet(wallet)}>
+                            <span className="truncate text-xs">
+                              {preset.label} ({preset.role})
+                            </span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={signOut}>
+                    <LogOut className="size-4" />
+                    <span>Sign out</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <Button variant="outline" size="sm" onClick={signOut} className="hidden sm:inline-flex">
                 Sign out
               </Button>
             </div>
           ) : (
-            <Button onClick={connectAndSignIn} disabled={isConnecting}>
-              {isConnecting ? "Connecting..." : "Connect Wallet"}
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" onClick={() => connectAndSignIn()} disabled={isConnecting} className="min-h-10 sm:min-h-8">
+                <Wallet className="size-3.5" aria-hidden="true" />
+                {isConnecting ? "Connecting..." : "Connect Wallet"}
+              </Button>
+              {isMockMode && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={<Button variant="outline" size="icon-sm" aria-label="Choose demo role" />}
+                  >
+                    <ChevronDown className="size-3.5" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Sign in as Demo Role</DropdownMenuLabel>
+                      {Object.entries(MOCK_WALLET_PRESETS).map(([wallet, preset]) => (
+                        <DropdownMenuItem key={wallet} onClick={() => connectDemoWallet(wallet)}>
+                          <span className="text-xs">{preset.label}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
           )}
         </div>
       </div>
 
-      {navLinks.length > 0 && (
-        <nav
-          aria-label="Mobile navigation"
-          className="flex items-center gap-1 overflow-x-auto border-t border-border/60 px-4 py-2 md:hidden"
-        >
-          {navLinks.map((item) => {
-            const active = pathname === item.to;
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  active
-                    ? "bg-accent-bg text-accent-foreground border border-accent-border"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-              >
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
-      )}
-
       {isWrongNetwork && (
         <div
           role="alert"
-          className="border-t border-destructive/30 bg-destructive/10 px-6 py-2.5 text-sm text-destructive"
+          className="border-t border-danger-border bg-danger-bg px-6 py-2.5 text-sm text-danger-foreground"
         >
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
             <span>
               Wrong network detected (Chain ID {chainId}). Please switch to the right network (Chain ID{" "}
               {EXPECTED_CHAIN_ID}).
             </span>
-            <Button size="sm" variant="outline" onClick={switchNetwork}>
+            <Button size="sm" variant="outline" onClick={switchNetwork} className="bg-card text-foreground">
               Switch network
             </Button>
           </div>

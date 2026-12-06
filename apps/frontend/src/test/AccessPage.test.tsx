@@ -1,98 +1,71 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { encodeBytes32String } from "ethers";
-import { AccessPage } from "@/pages/AccessPage";
+import { server } from "@/mocks/server";
+import { api } from "@/api/client";
+import { AuthProvider } from "@/context/AuthContext";
+import { AccessPage } from "@/features/user/pages/AccessPage";
 
-const useIdentityMock = vi.fn();
-
-vi.mock("@/context/AuthContext", () => ({
-  useAuth: () => ({ address: "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266" }),
-}));
-
-vi.mock("@/hooks/useIdentity", async () => {
-  const actual = await vi.importActual<typeof import("@/hooks/useIdentity")>("@/hooks/useIdentity");
-  return {
-    ...actual,
-    useIdentity: () => useIdentityMock(),
-  };
+beforeAll(() => {
+  api.defaults.adapter = "fetch";
+  server.listen({ onUnhandledFrame: "bypass" });
 });
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
 
-vi.mock("@/lib/api", () => ({
-  api: {
-    get: vi.fn(),
-  },
-}));
-
-import { api } from "@/lib/api";
-
-function renderWithQuery(ui: React.ReactNode) {
+function renderAccessPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <AuthProvider>
+          <AccessPage />
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
 }
 
-describe("AccessPage controls", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+describe("AccessPage (Member & Approver workspace)", () => {
+  it("renders resources across Normal, Sensitive, and Critical tiers without admin registration forms", async () => {
+    renderAccessPage();
+
+    expect(await screen.findByText("Campus Knowledge Base")).toBeInTheDocument();
+    expect(screen.getByText("HR & Transcripts API")).toBeInTheDocument();
+    expect(screen.getByText("Treasury Key Vault")).toBeInTheDocument();
+
+    // Ensure admin resource creation forms do not leak into User workspace
+    expect(screen.queryByText(/Admin access controls/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Register resource/i })).not.toBeInTheDocument();
+
+    // Tier filter works
+    fireEvent.click(screen.getByRole("button", { name: "Critical" }));
+    expect(screen.getByText("Treasury Key Vault")).toBeInTheDocument();
+    expect(screen.queryByText("Campus Knowledge Base")).not.toBeInTheDocument();
   });
 
-  it("renders resources across Normal, Sensitive, and Critical tiers and admin controls for admins", async () => {
-    useIdentityMock.mockReturnValue({
-      data: { status: "Active", role: "admin" },
-      isLoading: false,
-      error: null,
-    });
+  it("opens the JIT Request Access dialog with RiskGauge preview and duration selector", async () => {
+    renderAccessPage();
 
-    vi.mocked(api.get).mockImplementation(async (url: string) => {
-      if (url === "/api/access/resources") {
-        return {
-          data: [
-            { resourceId: encodeBytes32String("Public Wiki"), owner: "0x1", sensitivityLevel: "Normal" },
-            { resourceId: encodeBytes32String("HR Records"), owner: "0x1", sensitivityLevel: "Sensitive", approver1: "0x2" },
-            { resourceId: encodeBytes32String("Finance Vault"), owner: "0x1", sensitivityLevel: "Critical", approver1: "0x2", approver2: "0x3" },
-          ],
-        };
-      }
-      return { data: [] };
-    });
+    expect(await screen.findByText("Campus Knowledge Base")).toBeInTheDocument();
+    const requestButtons = screen.getAllByRole("button", { name: /Extend \/ Re-request|Request access/i });
+    fireEvent.click(requestButtons[0]);
 
-    renderWithQuery(<AccessPage />);
-
-    expect(await screen.findByText("Public Wiki")).toBeInTheDocument();
-    expect(screen.getByText("HR Records")).toBeInTheDocument();
-    expect(screen.getByText("Finance Vault")).toBeInTheDocument();
-    expect(screen.getByText("Critical")).toBeInTheDocument();
-    expect(screen.getByText(/Admin access controls/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Register resource/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Set attribute/i })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Request Just-in-Time Access/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Requested Grant Duration/i)).toBeInTheDocument();
+    expect(await screen.findByRole("meter", { name: /Risk score/i })).toBeInTheDocument();
   });
 
-  it("flags off-chain-only resources and offers Register on-chain to admins", async () => {
-    useIdentityMock.mockReturnValue({
-      data: { status: "Active", role: "admin" },
-      isLoading: false,
-      error: null,
-    });
+  it("switches to My Grants & Requests and Waiting for Your Approval tabs", async () => {
+    renderAccessPage();
 
-    vi.mocked(api.get).mockImplementation(async (url: string) => {
-      if (url === "/api/access/resources") {
-        return {
-          data: [
-            {
-              resourceId: encodeBytes32String("Public Wiki"),
-              owner: "0x1",
-              sensitivityLevel: "Normal",
-              onChainExists: false,
-            },
-          ],
-        };
-      }
-      return { data: [] };
-    });
+    expect(await screen.findByText("Campus Knowledge Base")).toBeInTheDocument();
 
-    renderWithQuery(<AccessPage />);
+    fireEvent.click(screen.getByRole("tab", { name: /My Grants/i }));
+    expect(await screen.findByText("Active Time-Bounded Grants")).toBeInTheDocument();
 
-    expect(await screen.findByText(/Not on active chain/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Register on-chain/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Waiting for Your Approval/i }));
+    expect(await screen.findByRole("button", { name: /Approve on-chain/i })).toBeInTheDocument();
   });
 });

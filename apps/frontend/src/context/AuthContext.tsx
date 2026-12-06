@@ -4,6 +4,10 @@ import { SiweMessage } from "siwe";
 import { api } from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
 import { EXPECTED_CHAIN_ID } from "@/lib/contracts";
+import { IS_DEMO_MODE } from "@/api/client";
+import { MOCK_WALLET_PRESETS } from "@/chain/contracts";
+import { getPreferredEthereumProvider, subscribeEip6963Wallets, type DiscoveredWallet } from "@/chain/wallets";
+import type { Role } from "@/api/schemas";
 
 interface EthereumProviderWithEvents extends Eip1193Provider {
   on?: (event: string, listener: (...args: unknown[]) => void) => void;
@@ -17,11 +21,17 @@ interface AuthState {
   chainId: number | null;
   isWrongNetwork: boolean;
   error: string | null;
+  discoveredWallets: DiscoveredWallet[];
+  activeRoleOverride: Role | null;
 }
 
 interface AuthContextValue extends AuthState {
+  isMockMode: boolean;
   connectAndSignIn: () => Promise<void>;
+  connectWithProvider: (provider: Eip1193Provider) => Promise<void>;
+  connectDemoWallet: (walletAddress?: string) => Promise<void>;
   switchNetwork: () => Promise<void>;
+  setActiveRoleOverride: (role: Role | null) => void;
   signOut: () => void;
 }
 
@@ -53,16 +63,22 @@ function readStoredAddress(): string | null {
 }
 
 /**
- * Wraps wallet-connect + SIWE login, short-lived JWT + rotating refresh token
- * lifecycle, and automatic sign-out on MetaMask account or network changes.
+ * Wraps wallet-connect (EIP-6963 + window.ethereum) + SIWE login, short-lived JWT +
+ * rotating refresh token lifecycle, and automatic sign-out on account or network changes.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [address, setAddress] = useState<string | null>(() => readStoredAddress());
   const [isConnecting, setIsConnecting] = useState(false);
   const [chainId, setChainId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [discoveredWallets, setDiscoveredWallets] = useState<DiscoveredWallet[]>([]);
+  const [activeRoleOverride, setActiveRoleOverride] = useState<Role | null>(null);
 
   const isWrongNetwork = chainId !== null && chainId !== EXPECTED_CHAIN_ID;
+
+  useEffect(() => {
+    return subscribeEip6963Wallets(setDiscoveredWallets);
+  }, []);
 
   const signOut = useCallback(() => {
     const token = localStorage.getItem("iam_jwt");
@@ -71,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem("iam_jwt");
     localStorage.removeItem("iam_refresh_token");
     setAddress(null);
+    setActiveRoleOverride(null);
     queryClient.clear();
 
     if (token || refreshToken) {
@@ -86,19 +103,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Listen for forced sign-out when token refresh fails
   useEffect(() => {
     const handleExpired = () => {
       setAddress(null);
+      setActiveRoleOverride(null);
       queryClient.clear();
     };
     window.addEventListener("trustchain:auth-expired", handleExpired);
     return () => window.removeEventListener("trustchain:auth-expired", handleExpired);
   }, []);
 
-  // Track MetaMask chainId and react to accountsChanged / chainChanged events
   useEffect(() => {
-    const ethereum = window.ethereum;
+    const ethereum = (getPreferredEthereumProvider(discoveredWallets) ?? window.ethereum) as
+      | EthereumProviderWithEvents
+      | undefined;
     if (!ethereum) return;
 
     let mounted = true;
@@ -146,17 +164,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ethereum.removeListener?.("accountsChanged", handleAccountsChanged);
       ethereum.removeListener?.("chainChanged", handleChainChanged);
     };
-  }, [address, signOut]);
+  }, [address, signOut, discoveredWallets]);
 
   const switchNetwork = useCallback(async () => {
     setError(null);
-    if (!window.ethereum) {
+    const ethereum = getPreferredEthereumProvider(discoveredWallets) ?? window.ethereum;
+    if (!ethereum) {
       setError("No wallet found. Please install MetaMask.");
       return;
     }
 
     try {
-      await window.ethereum.request({
+      await ethereum.request({
         method: "wallet_switchEthereumChain",
         params: [{ chainId: `0x${EXPECTED_CHAIN_ID.toString(16)}` }],
       });
@@ -165,78 +184,125 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const message = err instanceof Error ? err.message : "Failed to switch network";
       setError(message);
     }
-  }, []);
+  }, [discoveredWallets]);
 
-  const connectAndSignIn = useCallback(async () => {
+  const connectDemoWallet = useCallback(async (walletAddress?: string) => {
+    if (!IS_DEMO_MODE) return;
     setError(null);
-
-    if (!window.ethereum) {
-      setError("No wallet found. Please install MetaMask.");
-      return;
-    }
-
     setIsConnecting(true);
-
     try {
-      const provider = new BrowserProvider(window.ethereum);
-      const accounts = await provider.send("eth_requestAccounts", []);
-      const walletAddress = getAddress(accounts[0]);
-
-      const network = await provider.getNetwork();
-      const currentChainId = Number(network.chainId);
-      setChainId(currentChainId);
-
-      if (currentChainId !== EXPECTED_CHAIN_ID) {
-        setError(`Wrong network (Chain ID ${currentChainId}). Please switch MetaMask to Chain ID ${EXPECTED_CHAIN_ID}.`);
-        return;
-      }
-
-      const signer = await provider.getSigner();
-
-      const { data: nonceData } = await api.get("/api/auth/nonce", {
-        params: { address: walletAddress },
-      });
-
-      const siweMessage = new SiweMessage({
-        domain: window.location.host,
-        address: walletAddress,
-        statement: "Sign in to TrustChain",
-        uri: window.location.origin,
-        version: "1",
-        chainId: EXPECTED_CHAIN_ID,
-        nonce: nonceData.nonce,
-      });
-      const messageToSign = siweMessage.prepareMessage();
-
-      const signature = await signer.signMessage(messageToSign);
-
+      const target = getAddress(walletAddress ?? Object.keys(MOCK_WALLET_PRESETS)[0]);
+      setChainId(EXPECTED_CHAIN_ID);
+      setActiveRoleOverride(null);
+      const { data: nonceData } = await api.get("/api/auth/nonce", { params: { address: target } });
       const { data: verifyData } = await api.post("/api/auth/verify", {
-        message: messageToSign,
-        signature,
+        message: `${window.location.host} wants you to sign in with your Ethereum account:\n${target}\n\nNonce: ${nonceData.nonce}`,
+        signature: "0xdemosignature",
       });
-
       localStorage.setItem("iam_jwt", verifyData.token);
       if (verifyData.refreshToken) {
         localStorage.setItem("iam_refresh_token", verifyData.refreshToken);
       }
       setAddress(verifyData.address);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to sign in";
+      const message = err instanceof Error ? err.message : "Failed to sign in to demo wallet";
       setError(message);
     } finally {
       setIsConnecting(false);
     }
   }, []);
 
+  const connectWithProvider = useCallback(
+    async (ethereumProvider?: Eip1193Provider) => {
+      setError(null);
+      const ethereum = ethereumProvider ?? getPreferredEthereumProvider(discoveredWallets) ?? window.ethereum;
+
+      if (!ethereum) {
+        if (IS_DEMO_MODE) {
+          await connectDemoWallet();
+          return;
+        }
+        setError("No wallet found. Please install MetaMask.");
+        return;
+      }
+
+      setIsConnecting(true);
+
+      try {
+        const provider = new BrowserProvider(ethereum);
+        const accounts = await provider.send("eth_requestAccounts", []);
+        const walletAddress = getAddress(accounts[0]);
+
+        const network = await provider.getNetwork();
+        const currentChainId = Number(network.chainId);
+        setChainId(currentChainId);
+
+        if (currentChainId !== EXPECTED_CHAIN_ID) {
+          setError(
+            `Wrong network (Chain ID ${currentChainId}). Please switch MetaMask to Chain ID ${EXPECTED_CHAIN_ID}.`
+          );
+          return;
+        }
+
+        const signer = await provider.getSigner();
+
+        const { data: nonceData } = await api.get("/api/auth/nonce", {
+          params: { address: walletAddress },
+        });
+
+        const siweMessage = new SiweMessage({
+          domain: window.location.host,
+          address: walletAddress,
+          statement: "Sign in to TrustChain",
+          uri: window.location.origin,
+          version: "1",
+          chainId: EXPECTED_CHAIN_ID,
+          nonce: nonceData.nonce,
+        });
+        const messageToSign = siweMessage.prepareMessage();
+
+        const signature = await signer.signMessage(messageToSign);
+
+        const { data: verifyData } = await api.post("/api/auth/verify", {
+          message: messageToSign,
+          signature,
+        });
+
+        localStorage.setItem("iam_jwt", verifyData.token);
+        if (verifyData.refreshToken) {
+          localStorage.setItem("iam_refresh_token", verifyData.refreshToken);
+        }
+        setActiveRoleOverride(null);
+        setAddress(verifyData.address);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Failed to sign in";
+        setError(message);
+      } finally {
+        setIsConnecting(false);
+      }
+    },
+    [connectDemoWallet, discoveredWallets]
+  );
+
+  const connectAndSignIn = useCallback(async () => {
+    await connectWithProvider();
+  }, [connectWithProvider]);
+
   const value: AuthContextValue = {
     address,
     isAuthenticated: !!address,
     isConnecting,
-    chainId,
+    chainId: chainId ?? (IS_DEMO_MODE && address ? EXPECTED_CHAIN_ID : null),
     isWrongNetwork,
     error,
+    discoveredWallets,
+    activeRoleOverride,
+    isMockMode: IS_DEMO_MODE,
     connectAndSignIn,
+    connectWithProvider,
+    connectDemoWallet,
     switchNetwork,
+    setActiveRoleOverride,
     signOut,
   };
 
