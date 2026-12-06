@@ -53,4 +53,13 @@ router.get("/pending", requireAuth, requireActiveIdentity, requireRole("ADMIN_RO
   res.json(pending);
 });
 
+/**
+ * GET /api/users/all
+ * Admin-only: lists all registered user profiles across statuses.
+ */
+router.get("/all", requireAuth, requireActiveIdentity, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {
+  const users = await UserProfile.find().sort({ createdAt: -1 });
+  res.json(users);
+});
+
 export default router;

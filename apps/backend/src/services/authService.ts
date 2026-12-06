@@ -6,6 +6,7 @@ import { RefreshToken } from "../models/RefreshToken.js";
 import { RevokedToken } from "../models/RevokedToken.js";
 import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
+import { recordSecurityEvent } from "./securityService.js";
 
 const DEFAULT_REFRESH_TTL_MS = 8 * 60 * 60 * 1000;
 
@@ -102,6 +103,12 @@ export async function verifySiweSignature(message: string, signature: string): P
     });
 
     if (!verification.success) {
+      await recordSecurityEvent({
+        severity: "medium",
+        type: "login_failure",
+        actor: siweMessage.address,
+        summary: "SIWE signature verification failed",
+      });
       return { success: false, error: "Signature verification failed" };
     }
 
@@ -133,6 +140,12 @@ export async function refreshAuthSession(rawRefreshToken: string): Promise<AuthT
 
   if (existing.revoked || existing.used) {
     await RefreshToken.updateMany({ familyId: existing.familyId }, { $set: { revoked: true } });
+    await recordSecurityEvent({
+      severity: "high",
+      type: "step_up_triggered",
+      actor: existing.address,
+      summary: "Refresh token reuse detected; entire token family revoked",
+    });
     logger.warn("Refresh token reuse detected; revoking token family", {
       address: existing.address,
       familyId: existing.familyId,
@@ -195,4 +208,32 @@ export async function revokeSession(options: {
       await RefreshToken.updateMany({ familyId: doc.familyId }, { $set: { revoked: true } });
     }
   }
+}
+
+export async function listActiveSessions(address: string, currentFid?: string) {
+  const tokens = await RefreshToken.find({
+    address: address.toLowerCase(),
+    revoked: false,
+    used: false,
+    expiresAt: { $gt: new Date() },
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  return tokens.map((t) => ({
+    id: t.familyId,
+    device: "SIWE Wallet Session",
+    ipHint: "Verified JWT family",
+    issuedAt: t.createdAt.toISOString(),
+    expiresAt: t.expiresAt.toISOString(),
+    current: currentFid ? t.familyId === currentFid : false,
+  }));
+}
+
+export async function revokeSessionByFamily(familyId: string, address: string): Promise<boolean> {
+  const result = await RefreshToken.updateMany(
+    { familyId, address: address.toLowerCase() },
+    { $set: { revoked: true } }
+  );
+  return result.matchedCount > 0;
 }

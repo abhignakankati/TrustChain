@@ -2,11 +2,12 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { ethers } from "ethers";
 import jwt from "jsonwebtoken";
-import { issueNonce, verifySiweSignature, refreshAuthSession, revokeSession } from "../services/authService.js";
+import { issueNonce, verifySiweSignature, refreshAuthSession, revokeSession, listActiveSessions, revokeSessionByFamily } from "../services/authService.js";
 import { nonceLimiter } from "../middleware/rateLimiters.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
 import { RevokedToken } from "../models/RevokedToken.js";
+import { requireAuth, requireActiveIdentity } from "../middleware/auth.js";
 
 const router = Router();
 
@@ -135,6 +136,28 @@ router.post("/logout", async (req: Request, res: Response) => {
   });
 
   res.json({ loggedOut: true });
+});
+
+/**
+ * GET /api/auth/sessions
+ * Returns active, non-revoked session families for the authenticated wallet.
+ */
+router.get("/sessions", requireAuth, requireActiveIdentity, async (req: Request, res: Response) => {
+  const sessions = await listActiveSessions(req.user!.address, req.user?.fid);
+  res.json(sessions);
+});
+
+/**
+ * DELETE /api/auth/sessions/:familyId
+ * Revokes a specific session family belonging to the authenticated wallet.
+ */
+router.delete("/sessions/:familyId", requireAuth, requireActiveIdentity, async (req: Request, res: Response) => {
+  const familyId = typeof req.params.familyId === "string" ? req.params.familyId : req.params.familyId[0];
+  const revoked = await revokeSessionByFamily(familyId, req.user!.address);
+  if (!revoked) {
+    return res.status(404).json({ error: "Session not found" });
+  }
+  res.json({ revoked: true });
 });
 
 export default router;

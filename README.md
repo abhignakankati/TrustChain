@@ -47,13 +47,43 @@ docs/             SRS, SDD, API docs, deployment/user/admin manuals
 
 ## Development Status
 
-🚧 Actively under development. See [project board] and `docs/` for current
-progress and design decisions.
+Active full-stack TrustChain console with isolated role workspaces, Zero Trust continuous verification, Merkle audit anchoring, and selective disclosure verification links. See [docs/API_ENDPOINTS.md](docs/API_ENDPOINTS.md) for the complete API reference.
 
-## Getting Started
+## Getting Started (Local Hardhat + MongoDB)
 
-Setup instructions will be added as each module (contracts, backend, frontend)
-is completed. See `docs/deployment-guide.md` once available.
+1. **Install dependencies**:
+   ```bash
+   pnpm install
+   ```
+2. **Start local Hardhat chain & deploy contracts**:
+   ```bash
+   pnpm contracts:node
+   ```
+3. **Seed demo data (optional, for local presentation)**:
+   ```bash
+   pnpm seed:demo
+   ```
+4. **Run Backend & Frontend**:
+   - Ensure `SIWE_DOMAIN=localhost:5173` in `apps/backend/.env` and MetaMask is switched to Hardhat Local (`Chain ID 31337`).
+   ```bash
+   pnpm dev:backend
+   pnpm dev:frontend
+   ```
+5. **Run Full Verification Suite**:
+   ```bash
+   pnpm test          # 85 contract + 11 backend + 39 frontend tests
+   pnpm lint          # oxlint across packages
+   pnpm build:backend
+   pnpm build:frontend
+   ```
+
+## Role Workspaces
+
+- **Public & Onboarding**: `/`, `/check`, `/verify/:token`, `/register`, `/pending`, `/blocked`
+- **Member Workspace (`user`)**: `/dashboard`, `/credentials`, `/credentials/:id`, `/access`, `/activity`, `/profile`
+- **Issuer Studio (`issuer`)**: `/issuer`, `/issuer/registry`
+- **Admin & Security Console (`admin`)**: `/admin`, `/admin/users`, `/admin/access`, `/admin/audit`, `/admin/security`, `/admin/health`
+- **Verifier Desk (`verifier`)**: `/verifier`, `/verifier/history`
 
 ## License
 
@@ -72,4 +102,5 @@ TBD
 - [x] Module 9: Delegated Verification API — full lifecycle verified live, no auth required for external verifiers
 - [x] Module 10: Audit Log Query API — fixed a real case-sensitivity bug, verified live
 - [x] Module 11: Security Hardening — resilience fix (avoided reconnect storm), rate limiting, validation fixes, dependency audit (0 vulns in production deps)
-- [x] Module 12 (M0): Zero Trust route coverage, 15m JWT + rotating refresh tokens & `jti` revocation, MetaMask event reactivity & network prompt, RPC resilience + `/health`, TrustChain rebrand, and Vitest test harnesses (`85` contract + `8` backend + `3` frontend tests)
+- [x] Module 12 (M0): Zero Trust route coverage, 15m JWT + rotating refresh tokens & `jti` revocation, MetaMask event reactivity & network prompt, RPC resilience + `/health`, TrustChain rebrand, and Vitest test harnesses (`85` contract + `11` backend + `39` frontend tests across F0–F6)
+- [x] Milestones F0–F6: Design tokens, dark mode, ShadCN UI, isolated role workspaces (`User`, `Issuer`, `Admin`, `Verifier`, `Public`), Merkle tree visualizations, RiskGauge simulator, `axe-core` accessibility & Playwright E2E coverage

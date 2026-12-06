@@ -19,6 +19,7 @@ export interface AllowlistedRoute {
  */
 export const ZERO_TRUST_ALLOWLIST: AllowlistedRoute[] = [
   { method: "GET", path: "/health", reason: "Public health check for database and chain status" },
+  { method: "GET", path: "/api/stats", reason: "Public aggregate counts for TrustChain landing page (no PII)" },
   { method: "GET", path: "/api/auth/nonce", reason: "Pre-authentication SIWE nonce issuance" },
   { method: "POST", path: "/api/auth/verify", reason: "SIWE signature verification and login" },
   { method: "POST", path: "/api/auth/refresh", reason: "Refresh token rotation (pending users may also refresh)" },
