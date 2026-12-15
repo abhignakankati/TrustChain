@@ -6,6 +6,7 @@ import { Ban, CheckCircle2, PauseCircle, RefreshCw, Shield, UserCheck, Users } f
 import { toast } from "sonner";
 import { IS_DEMO_MODE } from "@/api/client";
 import type { UserProfile } from "@/api/schemas";
+import { syncChainIndex } from "@/api/users";
 import { formatChainError, getIdentityContract } from "@/chain/contracts";
 import { useAuth } from "@/context/AuthContext";
 import { errMsg } from "@/hooks/useIdentity";
@@ -93,6 +94,7 @@ export function AdminUsersPage() {
       setTxHash(tx.hash ?? null);
       setTxStage("confirming");
       await tx.wait();
+      await syncChainIndex().catch(() => {});
       setTxStage("done");
       return { user, action };
     },
@@ -133,6 +135,7 @@ export function AdminUsersPage() {
       setTxHash(tx.hash ?? null);
       setTxStage("confirming");
       await tx.wait();
+      await syncChainIndex().catch(() => {});
       setTxStage("done");
       return { user, roleName };
     },

@@ -213,6 +213,14 @@ export const handlers = [
     return HttpResponse.json(SEED_ACCESS_REQUESTS.filter((r) => r.status === "Pending"));
   }),
 
+  http.post(urlPattern("/api/access/sync"), async () => {
+    return HttpResponse.json({ synced: true });
+  }),
+
+  http.post(urlPattern("/api/users/sync"), async () => {
+    return HttpResponse.json({ synced: true });
+  }),
+
   http.get(urlPattern("/api/access/grants"), async () => {
     await delay(100);
     return HttpResponse.json(SEED_ACCESS_REQUESTS.filter((r) => r.currentlyGranted));

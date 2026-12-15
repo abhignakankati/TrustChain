@@ -137,6 +137,20 @@ async function handleIdentityApproved(details: Record<string, unknown>) {
   }
 }
 
+const IDENTITY_STATUSES = ["PendingOnChain", "PendingApproval", "Active", "Suspended", "Revoked"] as const;
+
+async function handleIdentityStatusChanged(details: Record<string, unknown>) {
+  const wallet = (details.wallet as string)?.toLowerCase();
+  const newStatusRaw = Number(details.newStatus);
+  const status = IDENTITY_STATUSES[newStatusRaw];
+  if (!wallet || !status) return;
+
+  const result = await UserProfile.findOneAndUpdate({ walletAddress: wallet }, { $set: { status } });
+  if (result) {
+    logger.info("Profile status updated after IdentityStatusChanged event", { wallet, status });
+  }
+}
+
 async function handleCredentialIssued(details: Record<string, unknown>) {
   const credentialId = details.credentialId as string;
   const subject = (details.subject as string)?.toLowerCase();
@@ -275,6 +289,8 @@ async function handleAccessRequested(details: Record<string, unknown>) {
         requestedAt: new Date(),
         decidedAt: status === "Pending" ? null : new Date(),
         currentlyGranted: status === "Granted",
+        approvedByApprover1: false,
+        approvedByApprover2: false,
       },
     },
     { upsert: true }
@@ -283,14 +299,115 @@ async function handleAccessRequested(details: Record<string, unknown>) {
   logger.info("Access request indexed", { resourceId, requester, status });
 }
 
+function getAccessContractReadOnly() {
+  return new ethers.Contract(env.ACCESS_CONTROL_CONTRACT_ADDRESS, loadAbi("AccessControlContract.json"), httpProvider);
+}
+
+export interface ReconciledAccessState {
+  onChainExists?: boolean;
+  status?: AccessRequestStatus;
+  currentlyGranted?: boolean;
+  approvedByApprover1?: boolean;
+  approvedByApprover2?: boolean;
+}
+
+/**
+ * Reads live AccessControlContract request & grant state (including partial
+ * 1-of-2 approvals that emit no event) and persists updates to MongoDB.
+ */
+export async function reconcileAccessRequest(
+  resourceId: string,
+  requester: string,
+  accessContract: ethers.Contract = getAccessContractReadOnly()
+): Promise<ReconciledAccessState> {
+  const normalizedRequester = requester.toLowerCase();
+  try {
+    const code = await httpProvider.getCode(env.ACCESS_CONTROL_CONTRACT_ADDRESS);
+    if (!code || code.length <= 2) {
+      return {};
+    }
+    await accessContract.getResource(resourceId);
+    const [chainReq, hasGrant] = await Promise.all([
+      accessContract.getAccessRequest(resourceId, normalizedRequester),
+      accessContract.hasAccess(normalizedRequester, resourceId),
+    ]);
+
+    const statusNum = Number(chainReq.status);
+    if (statusNum === 0) {
+      return { onChainExists: false };
+    }
+
+    const status = REQUEST_STATUSES[statusNum] ?? "Pending";
+    const approvedByApprover1 = Boolean(chainReq.approvedByApprover1);
+    const approvedByApprover2 = Boolean(chainReq.approvedByApprover2);
+    const currentlyGranted = Boolean(hasGrant);
+    const decidedAt =
+      status === "Pending"
+        ? null
+        : Number(chainReq.decidedAt) > 0
+          ? new Date(Number(chainReq.decidedAt) * 1000)
+          : new Date();
+
+    await AccessRequestRecord.findOneAndUpdate(
+      { resourceId, requester: normalizedRequester },
+      {
+        $set: {
+          status,
+          currentlyGranted,
+          approvedByApprover1,
+          approvedByApprover2,
+          decidedAt,
+        },
+        $setOnInsert: {
+          requestedAt:
+            Number(chainReq.requestedAt) > 0 ? new Date(Number(chainReq.requestedAt) * 1000) : new Date(),
+        },
+      },
+      { upsert: true }
+    );
+
+    return {
+      onChainExists: true,
+      status,
+      currentlyGranted,
+      approvedByApprover1,
+      approvedByApprover2,
+    };
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === "BAD_DATA") {
+      return {};
+    }
+    return { onChainExists: false };
+  }
+}
+
 async function handleAccessGranted(details: Record<string, unknown>) {
   const resourceId = details.resourceId as string;
   const requester = (details.requester as string)?.toLowerCase();
   if (!resourceId || !requester) return;
 
+  let approvedByApprover1: boolean | undefined;
+  let approvedByApprover2: boolean | undefined;
+  try {
+    const chainReq = await getAccessContractReadOnly().getAccessRequest(resourceId, requester);
+    approvedByApprover1 = Boolean(chainReq.approvedByApprover1);
+    approvedByApprover2 = Boolean(chainReq.approvedByApprover2);
+  } catch {
+    // RPC unavailable or contract mock without getAccessRequest; keep existing flags
+  }
+
   await AccessRequestRecord.findOneAndUpdate(
     { resourceId, requester },
-    { $set: { status: "Granted", decidedAt: new Date(), currentlyGranted: true } }
+    {
+      $set: {
+        status: "Granted",
+        decidedAt: new Date(),
+        currentlyGranted: true,
+        ...(approvedByApprover1 !== undefined ? { approvedByApprover1 } : {}),
+        ...(approvedByApprover2 !== undefined ? { approvedByApprover2 } : {}),
+      },
+    }
   );
 
   logger.info("Access request marked Granted", { resourceId, requester });
@@ -325,6 +442,7 @@ async function handleAccessRevoked(details: Record<string, unknown>) {
 const eventHandlers: Record<string, EventHandler> = {
   "IdentityContract.IdentityRegistered": handleIdentityRegistered,
   "IdentityContract.IdentityApproved": handleIdentityApproved,
+  "IdentityContract.IdentityStatusChanged": handleIdentityStatusChanged,
   "CredentialContract.CredentialIssued": handleCredentialIssued,
   "CredentialContract.CredentialRevoked": handleCredentialRevoked,
   "AccessControlContract.ResourceRegistered": handleResourceRegistered,
@@ -387,11 +505,18 @@ export async function runBackfill(): Promise<void> {
     );
 
     for (const fragment of eventFragments) {
-      const logs = await contract.queryFilter(fragment.name, 0, "latest");
+      try {
+        const logs = await contract.queryFilter(fragment.name, 0, "latest");
+        if (!Array.isArray(logs)) continue;
 
-      for (const log of logs) {
-        if (!("args" in log)) continue;
-        await recordEvent(name, { name: fragment.name, args: log.args, fragment }, log as ethers.EventLog);
+        for (const log of logs) {
+          if (!("args" in log)) continue;
+          await recordEvent(name, { name: fragment.name, args: log.args, fragment }, log as ethers.EventLog);
+        }
+      } catch (error) {
+        logger.warn(`Backfill query failed for ${name}.${fragment.name}`, {
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }

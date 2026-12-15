@@ -12,12 +12,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { submitAccessIntent } from "@/api/access";
+import { fetchAccessRisk, submitAccessIntent, syncAccessState } from "@/api/access";
 import { IS_DEMO_MODE } from "@/api/client";
 import type { AccessRequest, Resource, SensitivityLevel } from "@/api/schemas";
 import { decodeResourceName, formatChainError, getAccessContract } from "@/chain/contracts";
 import { useAuth } from "@/context/AuthContext";
 import { errMsg } from "@/hooks/useIdentity";
+import { getApproverSignState } from "../lib/approvalState";
 import {
   queryKeys,
   useAccessRiskQuery,
@@ -66,7 +67,7 @@ function isExpiringSoon(expiresAt: string | null | undefined, minutes = 15): boo
 
 export function AccessPage() {
   const qc = useQueryClient();
-  const { isWrongNetwork } = useAuth();
+  const { address, isWrongNetwork } = useAuth();
 
   const resourcesQuery = useResourcesQuery(true);
   const myRequestsQuery = useMyAccessRequestsQuery(true);
@@ -139,16 +140,17 @@ export function AccessPage() {
       setTxHash(null);
       setTxStage("preparing");
 
-      const intent = await submitAccessIntent(resource.resourceId, hours);
-      if (intent.risk.decision === "Deny") {
+      const risk = await fetchAccessRisk(resource.resourceId);
+      if (risk.decision === "Deny") {
         throw new Error(
-          `Blocked by Zero Trust risk engine (score ${intent.risk.score}/100): ${
-            intent.risk.signals[0] ?? "Policy denial"
+          `Blocked by Zero Trust risk engine (score ${risk.score}/100): ${
+            risk.signals[0] ?? "Policy denial"
           }`
         );
       }
 
       if (IS_DEMO_MODE && typeof window !== "undefined" && !window.ethereum) {
+        await submitAccessIntent(resource.resourceId, hours).catch(() => {});
         setTxStage("wallet");
         await new Promise((r) => setTimeout(r, 350));
         setTxStage("confirming");
@@ -164,6 +166,8 @@ export function AccessPage() {
       setTxHash(tx.hash ?? null);
       setTxStage("confirming");
       await tx.wait();
+      await submitAccessIntent(resource.resourceId, hours).catch(() => {});
+      await syncAccessState({ resourceId: resource.resourceId, requester: address ?? undefined }).catch(() => {});
       setTxStage("done");
       return resource;
     },
@@ -176,6 +180,7 @@ export function AccessPage() {
       );
       qc.invalidateQueries({ queryKey: queryKeys.myRequests });
       qc.invalidateQueries({ queryKey: queryKeys.pendingApprovals });
+      qc.invalidateQueries({ queryKey: queryKeys.activeGrants });
       qc.invalidateQueries({ queryKey: queryKeys.resources });
     },
     onError: (err) => {
@@ -201,6 +206,7 @@ export function AccessPage() {
         ? contract.approveAccess(req.resourceId, req.requester)
         : contract.denyAccess(req.resourceId, req.requester));
       await tx.wait();
+      await syncAccessState({ resourceId: req.resourceId, requester: req.requester }).catch(() => {});
       return { req, approve };
     },
     onSuccess: ({ req, approve }) => {
@@ -212,6 +218,8 @@ export function AccessPage() {
       );
       qc.invalidateQueries({ queryKey: queryKeys.pendingApprovals });
       qc.invalidateQueries({ queryKey: queryKeys.myRequests });
+      qc.invalidateQueries({ queryKey: queryKeys.activeGrants });
+      qc.invalidateQueries({ queryKey: queryKeys.resources });
     },
     onError: (err) => {
       setApproverKey(null);
@@ -512,6 +520,7 @@ export function AccessPage() {
                 const res = resources.find((r) => r.resourceId === req.resourceId);
                 const key = `${req.resourceId}:${req.requester}`;
                 const acting = approverKey === key && decideMutation.isPending;
+                const signState = getApproverSignState(req, res, address, acting);
 
                 return (
                   <li key={req._id ?? key} className="tc-card space-y-3">
@@ -523,6 +532,7 @@ export function AccessPage() {
                           </h3>
                           {res && <StatusPill status={res.sensitivityLevel} />}
                           <StatusPill status={req.status} />
+                          {signState.notOnChain && <StatusPill status="Warning" label="Stale off-chain" />}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <span>Requester:</span>
@@ -537,7 +547,7 @@ export function AccessPage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={acting || isWrongNetwork}
+                          disabled={acting || isWrongNetwork || !signState.canDeny}
                           onClick={() => decideMutation.mutate({ req, approve: false })}
                         >
                           <XCircle className="size-4 text-danger" aria-hidden="true" />
@@ -545,14 +555,23 @@ export function AccessPage() {
                         </Button>
                         <Button
                           size="sm"
-                          disabled={acting || isWrongNetwork}
+                          disabled={acting || isWrongNetwork || !signState.canApprove}
                           onClick={() => decideMutation.mutate({ req, approve: true })}
                         >
                           <CheckCircle2 className="size-4" aria-hidden="true" />
-                          {acting ? "Signing…" : "Approve on-chain"}
+                          {signState.approveLabel}
                         </Button>
                       </div>
                     </div>
+
+                    {signState.notice && (
+                      <p
+                        role="status"
+                        className={signState.notOnChain ? "tc-alert-error text-xs" : "text-xs text-muted-foreground"}
+                      >
+                        {signState.notice}
+                      </p>
+                    )}
 
                     {res && (
                       <AccessTierLadder

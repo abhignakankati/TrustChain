@@ -16,6 +16,8 @@ import { DelegationGrant } from "../models/DelegationGrant.js";
 import { RefreshToken } from "../models/RefreshToken.js";
 import { hashToken } from "../services/authService.js";
 import { computeEventsMerkleRoot } from "../services/securityService.js";
+import { AccessRequestRecord } from "../models/AccessRequestRecord.js";
+import { recordEvent } from "../services/blockchainListener.js";
 import identityAbi from "../contracts/abis/IdentityContract.json" with { type: "json" };
 import credAbi from "../contracts/abis/CredentialContract.json" with { type: "json" };
 
@@ -369,5 +371,69 @@ describe("Backend gaps, role separation enforcement, and integrity/risk APIs", (
     const delList = await request(app).get("/api/delegation/list").set("Authorization", `Bearer ${adminToken}`);
     expect(delList.status).toBe(200);
     expect(delList.body.length).toBe(1);
+  });
+
+  it("supports chain sync endpoints and IdentityStatusChanged indexing", async () => {
+    const userToken = makeJwt(USER_ADDR);
+    const resId = ethers.encodeBytes32String("Treasury Vault");
+
+    await UserProfile.create({
+      name: "Alice",
+      email: "alice@trustchain.local",
+      walletAddress: USER_ADDR,
+      offChainRefHash: "0x" + "cc".repeat(32),
+      status: "Active",
+    });
+
+    await AccessRequestRecord.create({
+      resourceId: resId,
+      requester: USER_ADDR,
+      status: "Pending",
+      currentlyGranted: false,
+      requestedAt: new Date(),
+    });
+
+    const userSync = await request(app).post("/api/users/sync").set("Authorization", `Bearer ${userToken}`).send({});
+    expect(userSync.status).toBe(200);
+    expect(userSync.body.synced).toBe(true);
+
+    const accessSync = await request(app)
+      .post("/api/access/sync")
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ resourceId: resId, requester: USER_ADDR });
+    expect(accessSync.status).toBe(200);
+    expect(accessSync.body.synced).toBe(true);
+
+    // Simulate IdentityStatusChanged event (Active -> Suspended = 3)
+    const idIface = new ethers.Interface(identityAbi.abi);
+    const fragment = idIface.getEvent("IdentityStatusChanged")!;
+    await recordEvent(
+      "IdentityContract",
+      {
+        name: "IdentityStatusChanged",
+        fragment,
+        args: idIface.decodeEventLog(
+          fragment,
+          ethers.AbiCoder.defaultAbiCoder().encode(
+            ["uint8", "uint8", "uint256"],
+            [2, 3, Math.floor(Date.now() / 1000)]
+          ),
+          [
+            fragment.topicHash,
+            ethers.zeroPadValue(USER_ADDR, 32),
+            ethers.zeroPadValue(ADMIN_ADDR, 32),
+          ]
+        ),
+      },
+      {
+        transactionHash: "0x" + "ef".repeat(32),
+        blockNumber: 42,
+        index: 0,
+        getBlock: async () => ({ timestamp: Math.floor(Date.now() / 1000) }),
+      }
+    );
+
+    const updatedUser = await UserProfile.findOne({ walletAddress: USER_ADDR });
+    expect(updatedUser?.status).toBe("Suspended");
   });
 });

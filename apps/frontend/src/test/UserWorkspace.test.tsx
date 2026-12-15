@@ -11,6 +11,8 @@ import { CredentialDetailPage } from "@/features/user/pages/CredentialDetailPage
 import { ApprovalsPage } from "@/features/user/pages/ApprovalsPage";
 import { ActivityPage } from "@/features/user/pages/ActivityPage";
 import { ProfilePage } from "@/features/user/pages/ProfilePage";
+import { getApproverSignState } from "@/features/user/lib/approvalState";
+import { SEED_ACCESS_REQUESTS, SEED_RESOURCES } from "@/mocks/seed";
 
 beforeAll(() => {
   api.defaults.adapter = "fetch";
@@ -102,5 +104,41 @@ describe("User Account & Enhanced Workspace", () => {
     expect(screen.getByText("Designated Approval Authority")).toBeInTheDocument();
     expect(screen.getByText("Active SIWE Sessions")).toBeInTheDocument();
     expect(screen.getByText("On-chain Identity Lifecycle")).toBeInTheDocument();
+  });
+
+  it("computes approver sign state for 1-of-2 partial approvals and stale off-chain requests", () => {
+    const criticalRes = SEED_RESOURCES.find((r) => r.sensitivityLevel === "Critical")!;
+    const pendingReq = SEED_ACCESS_REQUESTS.find((r) => r.resourceId === criticalRes.resourceId)!;
+
+    const app1Signed = getApproverSignState(
+      { ...pendingReq, approvedByApprover1: true, approvedByApprover2: false },
+      criticalRes,
+      criticalRes.approver1,
+      false
+    );
+    expect(app1Signed.alreadySigned).toBe(true);
+    expect(app1Signed.canApprove).toBe(false);
+    expect(app1Signed.approveLabel).toBe("Signed (awaiting 2nd)");
+
+    const app2Ready = getApproverSignState(
+      { ...pendingReq, approvedByApprover1: true, approvedByApprover2: false },
+      criticalRes,
+      criticalRes.approver2,
+      false
+    );
+    expect(app2Ready.alreadySigned).toBe(false);
+    expect(app2Ready.canApprove).toBe(true);
+    expect(app2Ready.approveLabel).toBe("Approve on-chain");
+
+    const stale = getApproverSignState(
+      { ...pendingReq, onChainExists: false },
+      criticalRes,
+      criticalRes.approver1,
+      false
+    );
+    expect(stale.notOnChain).toBe(true);
+    expect(stale.canApprove).toBe(false);
+    expect(stale.canDeny).toBe(false);
+    expect(stale.approveLabel).toBe("Not on active chain");
   });
 });

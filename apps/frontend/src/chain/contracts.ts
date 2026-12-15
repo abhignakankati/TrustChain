@@ -1,4 +1,4 @@
-import { BrowserProvider, Contract, decodeBytes32String } from "ethers";
+import { BrowserProvider, Contract, ZeroAddress, decodeBytes32String } from "ethers";
 import { CONTRACTS } from "@/lib/contracts";
 import type { IdentityStatus, Role } from "@/api/schemas";
 import { IS_DEMO_MODE } from "@/api/client";
@@ -62,11 +62,24 @@ export interface OnChainIdentityResult {
   source: "chain" | "mock";
 }
 
+async function assertDeployedContract(provider: BrowserProvider, address: string, label: string) {
+  if (!address || address === ZeroAddress) {
+    throw new Error(`${label} contract address is not configured.`);
+  }
+  const code = await provider.getCode(address);
+  if (!code || code === "0x" || code === "0x0") {
+    throw new Error(
+      `${label} is not deployed at ${address} on the active network. Re-run deploy and update your .env contract addresses.`
+    );
+  }
+}
+
 export async function getIdentityContract(withSigner = false) {
   if (!window.ethereum) {
     throw new Error("MetaMask provider is not available");
   }
   const provider = new BrowserProvider(window.ethereum);
+  if (withSigner) await assertDeployedContract(provider, CONTRACTS.identity.address, "IdentityContract");
   const runner = withSigner ? await provider.getSigner() : provider;
   return new Contract(CONTRACTS.identity.address, CONTRACTS.identity.abi, runner);
 }
@@ -76,6 +89,7 @@ export async function getCredentialContract(withSigner = false) {
     throw new Error("MetaMask provider is not available");
   }
   const provider = new BrowserProvider(window.ethereum);
+  if (withSigner) await assertDeployedContract(provider, CONTRACTS.credential.address, "CredentialContract");
   const runner = withSigner ? await provider.getSigner() : provider;
   return new Contract(CONTRACTS.credential.address, CONTRACTS.credential.abi, runner);
 }
@@ -85,6 +99,7 @@ export async function getAccessContract(withSigner = false) {
     throw new Error("MetaMask provider is not available");
   }
   const provider = new BrowserProvider(window.ethereum);
+  if (withSigner) await assertDeployedContract(provider, CONTRACTS.accessControl.address, "AccessControlContract");
   const runner = withSigner ? await provider.getSigner() : provider;
   return new Contract(CONTRACTS.accessControl.address, CONTRACTS.accessControl.abi, runner);
 }

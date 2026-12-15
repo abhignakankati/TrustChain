@@ -17,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { attachCredentialClaims, uploadCredentialFile } from "@/api/credentials";
 import { IS_DEMO_MODE } from "@/api/client";
+import { syncChainIndex } from "@/api/users";
 import type { CredentialClaim } from "@/api/schemas";
 import { formatChainError, getCredentialContract } from "@/chain/contracts";
 import { useAuth } from "@/context/AuthContext";
@@ -183,6 +184,7 @@ export function IssuerPage() {
       setTxHash(tx.hash ?? null);
       setTxStage("confirming");
       const receipt = await tx.wait();
+      await syncChainIndex().catch(() => {});
 
       let emittedCredId: string | null = null;
       if (receipt?.logs) {
@@ -201,7 +203,6 @@ export function IssuerPage() {
 
       if (emittedCredId && validClaims.length > 0) {
         try {
-          await new Promise((r) => setTimeout(r, 600));
           await attachCredentialClaims(emittedCredId, validClaims);
         } catch {
           toast.info(

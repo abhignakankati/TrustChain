@@ -7,6 +7,7 @@ import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 
 import { toast } from "sonner";
 import { attachCredentialClaims, checkRevokeIntent } from "@/api/credentials";
 import { IS_DEMO_MODE } from "@/api/client";
+import { syncChainIndex } from "@/api/users";
 import type { CredentialClaim, CredentialRecord } from "@/api/schemas";
 import { formatChainError, getCredentialContract } from "@/chain/contracts";
 import { useAuth } from "@/context/AuthContext";
@@ -144,6 +145,7 @@ export function IssuedRegistryPage() {
       setRevokeTxHash(tx.hash ?? null);
       setRevokeStage("confirming");
       await tx.wait();
+      await syncChainIndex().catch(() => {});
       setRevokeStage("done");
       return cred;
     },

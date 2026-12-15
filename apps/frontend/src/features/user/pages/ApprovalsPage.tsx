@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock, Shield, ShieldAlert, UserCheck, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { syncAccessState } from "@/api/access";
 import { IS_DEMO_MODE } from "@/api/client";
 import type { AccessRequest } from "@/api/schemas";
 import { decodeResourceName, formatChainError, getAccessContract } from "@/chain/contracts";
@@ -9,6 +10,7 @@ import { useAuth } from "@/context/AuthContext";
 import { errMsg } from "@/hooks/useIdentity";
 import { queryKeys, usePendingApprovalsQuery, useResourcesQuery } from "@/hooks/useQueries";
 import { formatDateTime } from "@/lib/format";
+import { getApproverSignState } from "../lib/approvalState";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatCard } from "@/components/shared/StatCard";
@@ -75,6 +77,7 @@ export function ApprovalsPage() {
       setTxHash(tx.hash ?? null);
       setTxStage("confirming");
       await tx.wait();
+      await syncAccessState({ resourceId: req.resourceId, requester: req.requester }).catch(() => {});
       setTxStage("done");
       return { req, approve };
     },
@@ -87,6 +90,8 @@ export function ApprovalsPage() {
       );
       qc.invalidateQueries({ queryKey: queryKeys.pendingApprovals });
       qc.invalidateQueries({ queryKey: queryKeys.myRequests });
+      qc.invalidateQueries({ queryKey: queryKeys.activeGrants });
+      qc.invalidateQueries({ queryKey: queryKeys.resources });
     },
     onError: (err) => {
       const msg = formatChainError(err) || errMsg(err);
@@ -160,6 +165,7 @@ export function ApprovalsPage() {
               const res = resources.find((r) => r.resourceId === req.resourceId);
               const key = `${req.resourceId}:${req.requester}`;
               const acting = actingKey === key && decideMutation.isPending;
+              const signState = getApproverSignState(req, res, address, acting);
 
               return (
                 <li key={req._id ?? key} className="tc-card space-y-4">
@@ -171,6 +177,7 @@ export function ApprovalsPage() {
                         </h3>
                         {res && <StatusPill status={res.sensitivityLevel} />}
                         <StatusPill status={req.status} />
+                        {signState.notOnChain && <StatusPill status="Warning" label="Stale off-chain" />}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         <span>Requester:</span>
@@ -185,7 +192,7 @@ export function ApprovalsPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={acting || isWrongNetwork}
+                        disabled={acting || isWrongNetwork || !signState.canDeny}
                         onClick={() => decideMutation.mutate({ req, approve: false })}
                       >
                         <XCircle className="size-4 text-danger" aria-hidden="true" />
@@ -193,14 +200,23 @@ export function ApprovalsPage() {
                       </Button>
                       <Button
                         size="sm"
-                        disabled={acting || isWrongNetwork}
+                        disabled={acting || isWrongNetwork || !signState.canApprove}
                         onClick={() => decideMutation.mutate({ req, approve: true })}
                       >
                         <CheckCircle2 className="size-4" aria-hidden="true" />
-                        {acting ? "Signing…" : "Approve on-chain"}
+                        {signState.approveLabel}
                       </Button>
                     </div>
                   </div>
+
+                  {signState.notice && (
+                    <p
+                      role="status"
+                      className={signState.notOnChain ? "tc-alert-error text-xs" : "text-xs text-muted-foreground"}
+                    >
+                      {signState.notice}
+                    </p>
+                  )}
 
                   <div className="grid gap-4 lg:grid-cols-12">
                     <div className="lg:col-span-7">

@@ -51,3 +51,10 @@ export async function submitAccessIntent(
     risk: parseResponse(RiskEvaluationSchema, data.risk, "POST /api/access/requests/:resourceId/intent"),
   };
 }
+
+export async function syncAccessState(payload?: {
+  resourceId?: string;
+  requester?: string;
+}): Promise<void> {
+  await api.post("/api/access/sync", payload ?? {});
+}

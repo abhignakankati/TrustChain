@@ -4,6 +4,7 @@ import { keccak256, toUtf8Bytes } from "ethers";
 import { CheckCircle2, KeyRound, Shield, ShieldCheck, Users } from "lucide-react";
 import { toast } from "sonner";
 import { IS_DEMO_MODE } from "@/api/client";
+import { syncChainIndex } from "@/api/users";
 import { formatChainError, getIdentityContract } from "@/chain/contracts";
 import { useAuth } from "@/context/AuthContext";
 import { errMsg, useIdentity } from "@/hooks/useIdentity";
@@ -73,6 +74,7 @@ export function AdminPage() {
       setTxHash(tx.hash ?? null);
       setTxStage("confirming");
       await tx.wait();
+      await syncChainIndex().catch(() => {});
       setTxStage("done");
       return wallet;
     },

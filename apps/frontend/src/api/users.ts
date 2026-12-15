@@ -34,3 +34,7 @@ export async function fetchSystemStats(): Promise<SystemStats> {
   const { data } = await api.get("/api/stats");
   return parseResponse(SystemStatsSchema, data, "GET /api/stats");
 }
+
+export async function syncChainIndex(): Promise<void> {
+  await api.post("/api/users/sync");
+}

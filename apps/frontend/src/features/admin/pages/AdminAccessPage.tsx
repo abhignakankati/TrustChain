@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { encodeBytes32String, isAddress, keccak256, toUtf8Bytes, ZeroAddress, ZeroHash } from "ethers";
 import { AlertTriangle, Ban, CheckCircle2, KeyRound, Plus, ShieldAlert, Tag } from "lucide-react";
 import { toast } from "sonner";
+import { syncAccessState } from "@/api/access";
 import { IS_DEMO_MODE } from "@/api/client";
 import type { AccessRequest, Resource } from "@/api/schemas";
 import { decodeResourceName, formatChainError, getAccessContract } from "@/chain/contracts";
@@ -80,6 +81,7 @@ export function AdminAccessPage() {
       setTxHash(tx.hash ?? null);
       setTxStage("confirming");
       await tx.wait();
+      await syncAccessState().catch(() => {});
       setTxStage("done");
     },
     onSuccess: () => {
@@ -118,6 +120,7 @@ export function AdminAccessPage() {
         a2
       );
       await tx.wait();
+      await syncAccessState().catch(() => {});
     },
     onSuccess: () => {
       toast.success("Resource synced on-chain");
@@ -152,6 +155,7 @@ export function AdminAccessPage() {
       setTxHash(tx.hash ?? null);
       setTxStage("confirming");
       await tx.wait();
+      await syncAccessState().catch(() => {});
       setTxStage("done");
     },
     onSuccess: () => {
@@ -176,6 +180,7 @@ export function AdminAccessPage() {
       }
       const c = await getAccessContract(true);
       await (await c.revokeAccess(grant.resourceId, grant.requester)).wait();
+      await syncAccessState({ resourceId: grant.resourceId, requester: grant.requester }).catch(() => {});
       return grant;
     },
     onSuccess: (grant) => {

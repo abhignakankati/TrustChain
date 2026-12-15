@@ -27,6 +27,11 @@ export const ZERO_TRUST_ALLOWLIST: AllowlistedRoute[] = [
   { method: "POST", path: "/api/users/register-intent", reason: "Pre-registration off-chain profile creation" },
   { method: "GET", path: "/api/users/me", reason: "JWT-only so Pending users can read their own profile" },
   {
+    method: "POST",
+    path: "/api/users/sync",
+    reason: "JWT-only idempotent chain event index backfill (available right after registerIdentity while Pending)",
+  },
+  {
     method: "GET",
     path: "/api/delegation/verify/:token",
     reason: "Public delegated credential verification for external verifiers",

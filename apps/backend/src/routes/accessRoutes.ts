@@ -2,11 +2,52 @@ import { Router, Request, Response } from "express";
 import { ethers } from "ethers";
 import { z } from "zod";
 import { ResourceRecord } from "../models/ResourceRecord.js";
-import { AccessRequestRecord } from "../models/AccessRequestRecord.js";
+import { AccessRequestRecord, type AccessRequestStatus } from "../models/AccessRequestRecord.js";
 import { requireAuth, requireActiveIdentity, requireRole } from "../middleware/auth.js";
 import { env } from "../config/env.js";
-import { getChainHealth, loadAbi, provider } from "../services/blockchainListener.js";
+import {
+  getChainHealth,
+  loadAbi,
+  provider,
+  reconcileAccessRequest,
+  runBackfill,
+} from "../services/blockchainListener.js";
 import { evaluateAccessRisk } from "../services/securityService.js";
+
+interface LeanAccessRequest {
+  _id?: unknown;
+  resourceId: string;
+  requester: string;
+  status: AccessRequestStatus;
+  currentlyGranted: boolean;
+  requestedAt: Date;
+  decidedAt: Date | null;
+  expiresAt?: Date | null;
+  durationHours?: number;
+  approvedByApprover1?: boolean;
+  approvedByApprover2?: boolean;
+  riskScore?: number;
+  riskSignals?: string[];
+  onChainExists?: boolean;
+}
+
+async function syncRequestWithChain(
+  reqDoc: LeanAccessRequest,
+  accessContract: ethers.Contract | null
+): Promise<LeanAccessRequest> {
+  if (!accessContract) return reqDoc;
+  const live = await reconcileAccessRequest(reqDoc.resourceId, reqDoc.requester, accessContract);
+  if (live.onChainExists === undefined) return reqDoc;
+  if (!live.onChainExists) return { ...reqDoc, onChainExists: false };
+  return {
+    ...reqDoc,
+    onChainExists: true,
+    status: live.status ?? reqDoc.status,
+    currentlyGranted: live.currentlyGranted ?? reqDoc.currentlyGranted,
+    approvedByApprover1: live.approvedByApprover1 ?? reqDoc.approvedByApprover1,
+    approvedByApprover2: live.approvedByApprover2 ?? reqDoc.approvedByApprover2,
+  };
+}
 
 const router = Router();
 
@@ -107,12 +148,26 @@ router.post(
 );
 
 router.get("/my-requests", requireAuth, requireActiveIdentity, async (req: Request, res: Response) => {
-  const requests = await AccessRequestRecord.find({ requester: req.user?.address }).lean();
-  res.json(requests);
+  const requester = req.user?.address?.toLowerCase();
+  const requests = await AccessRequestRecord.find({ requester }).lean<LeanAccessRequest[]>();
+  const chainHealth = await getChainHealth();
+
+  if (chainHealth.status !== "connected" || !requester) {
+    return res.json(requests);
+  }
+
+  const accessContract = new ethers.Contract(
+    env.ACCESS_CONTROL_CONTRACT_ADDRESS,
+    loadAbi("AccessControlContract.json"),
+    provider
+  );
+
+  const reconciled = await Promise.all(requests.map((doc) => syncRequestWithChain(doc, accessContract)));
+  res.json(reconciled);
 });
 
 router.get("/pending-for-me", requireAuth, requireActiveIdentity, async (req: Request, res: Response) => {
-  const address = req.user?.address;
+  const address = req.user?.address?.toLowerCase();
 
   const resourcesIApprove = await ResourceRecord.find({
     $or: [{ approver1: address }, { approver2: address }],
@@ -123,10 +178,19 @@ router.get("/pending-for-me", requireAuth, requireActiveIdentity, async (req: Re
   const pendingRequests = await AccessRequestRecord.find({
     resourceId: { $in: resourceIds },
     status: "Pending",
-  }).lean();
+  }).lean<LeanAccessRequest[]>();
+
+  const chainHealth = await getChainHealth();
+  const accessContract =
+    chainHealth.status === "connected"
+      ? new ethers.Contract(env.ACCESS_CONTROL_CONTRACT_ADDRESS, loadAbi("AccessControlContract.json"), provider)
+      : null;
+
+  const syncedAll = await Promise.all(pendingRequests.map((doc) => syncRequestWithChain(doc, accessContract)));
+  const stillPending = syncedAll.filter((doc) => doc.status === "Pending");
 
   const enriched = await Promise.all(
-    pendingRequests.map(async (reqDoc) => {
+    stillPending.map(async (reqDoc) => {
       if (typeof reqDoc.riskScore === "number" && reqDoc.riskSignals?.length) {
         return reqDoc;
       }
@@ -142,6 +206,30 @@ router.get("/pending-for-me", requireAuth, requireActiveIdentity, async (req: Re
   );
 
   res.json(enriched);
+});
+
+const syncBodySchema = z.object({
+  resourceId: z.string().min(1).optional(),
+  requester: z.string().min(1).optional(),
+});
+
+/**
+ * POST /api/access/sync
+ * Forces an immediate chain event backfill and reconciles a specific access
+ * request (including partial 1-of-2 Critical approvals) right after tx.wait().
+ */
+router.post("/sync", requireAuth, requireActiveIdentity, async (req: Request, res: Response) => {
+  const parsed = syncBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  }
+
+  await runBackfill();
+  let reconciled = null;
+  if (parsed.data.resourceId && parsed.data.requester) {
+    reconciled = await reconcileAccessRequest(parsed.data.resourceId, parsed.data.requester);
+  }
+  res.json({ synced: true, reconciled });
 });
 
 router.get("/grants", requireAuth, requireActiveIdentity, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {

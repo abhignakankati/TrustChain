@@ -6,7 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Lock, ShieldCheck, UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { createRegisterIntent } from "@/api/users";
+import { createRegisterIntent, syncChainIndex } from "@/api/users";
 import { IS_DEMO_MODE } from "@/api/client";
 import { useAuth } from "@/context/AuthContext";
 import { getIdentityContract, errMsg, useIdentity } from "@/hooks/useIdentity";
@@ -92,6 +92,7 @@ export function RegisterPage() {
         currentPhase = "confirming";
         setTxStage("confirming");
         await tx.wait();
+        await syncChainIndex().catch(() => {});
       }
 
       setTxStage("done");

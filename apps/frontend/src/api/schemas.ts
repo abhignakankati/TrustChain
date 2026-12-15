@@ -122,6 +122,7 @@ export const AccessRequestSchema = z
     expiresAt: z.string().nullable().optional(),
     approvedByApprover1: z.boolean().optional(),
     approvedByApprover2: z.boolean().optional(),
+    onChainExists: z.boolean().optional(),
     riskScore: z.number().min(0).max(100).optional(),
     riskSignals: z.array(z.string()).optional(),
   })

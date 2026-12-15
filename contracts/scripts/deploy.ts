@@ -1,4 +1,21 @@
-import { ethers } from "hardhat";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
+import { ethers, network } from "hardhat";
+
+function updateEnvAddresses(filePath: string, updates: Record<string, string>) {
+  if (!existsSync(filePath)) return false;
+  let content = readFileSync(filePath, "utf8");
+  for (const [key, val] of Object.entries(updates)) {
+    const regex = new RegExp(`^${key}=.*$`, "m");
+    if (regex.test(content)) {
+      content = content.replace(regex, `${key}=${val}`);
+    } else {
+      content = `${content.trimEnd()}\n${key}=${val}\n`;
+    }
+  }
+  writeFileSync(filePath, content, "utf8");
+  return true;
+}
 
 /**
  * Deploys IdentityContract, then CredentialContract and AccessControlContract,
@@ -40,7 +57,24 @@ async function main() {
   const accessControlAddress = await accessControlContract.getAddress();
   console.log("✅ AccessControlContract deployed to:", accessControlAddress);
 
-  console.log("\nCopy these into apps/backend/.env:");
+  if (network.name === "localhost") {
+    const repoRoot = join(__dirname, "..", "..");
+    const backendUpdated = updateEnvAddresses(join(repoRoot, "apps", "backend", ".env"), {
+      IDENTITY_CONTRACT_ADDRESS: identityAddress,
+      CREDENTIAL_CONTRACT_ADDRESS: credentialAddress,
+      ACCESS_CONTROL_CONTRACT_ADDRESS: accessControlAddress,
+    });
+    const frontendUpdated = updateEnvAddresses(join(repoRoot, "apps", "frontend", ".env"), {
+      VITE_IDENTITY_CONTRACT_ADDRESS: identityAddress,
+      VITE_CREDENTIAL_CONTRACT_ADDRESS: credentialAddress,
+      VITE_ACCESS_CONTROL_CONTRACT_ADDRESS: accessControlAddress,
+    });
+    if (backendUpdated || frontendUpdated) {
+      console.log("\n✅ Synced contract addresses into local .env files.");
+    }
+  }
+
+  console.log("\nContract addresses (apps/backend/.env & apps/frontend/.env):");
   console.log(`IDENTITY_CONTRACT_ADDRESS=${identityAddress}`);
   console.log(`CREDENTIAL_CONTRACT_ADDRESS=${credentialAddress}`);
   console.log(`ACCESS_CONTROL_CONTRACT_ADDRESS=${accessControlAddress}`);

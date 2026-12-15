@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createRegistrationIntent } from "../services/userService.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { requireAuth, requireActiveIdentity, requireRole } from "../middleware/auth.js";
+import { runBackfill } from "../services/blockchainListener.js";
 
 const router = Router();
 
@@ -60,6 +61,16 @@ router.get("/pending", requireAuth, requireActiveIdentity, requireRole("ADMIN_RO
 router.get("/all", requireAuth, requireActiveIdentity, requireRole("ADMIN_ROLE"), async (_req: Request, res: Response) => {
   const users = await UserProfile.find().sort({ createdAt: -1 });
   res.json(users);
+});
+
+/**
+ * POST /api/users/sync
+ * Runs an immediate chain backfill so newly registered/approved/revoked
+ * identities and credentials reflect in MongoDB right after tx.wait().
+ */
+router.post("/sync", requireAuth, async (_req: Request, res: Response) => {
+  await runBackfill();
+  res.json({ synced: true });
 });
 
 export default router;
