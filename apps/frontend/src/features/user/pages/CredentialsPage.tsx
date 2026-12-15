@@ -1,12 +1,16 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, ExternalLink, FileBadge2, QrCode, RotateCw, Search } from "lucide-react";
-import { useReducedMotion } from "motion/react";
+import { useMutation } from "@tanstack/react-query";
+import { ArrowRight, ExternalLink, FileBadge2, QrCode, RotateCw, Search, ShieldCheck } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
+import { toast } from "sonner";
+import { grantDelegation } from "@/api/delegation";
 import { useMyCredentialsQuery } from "@/hooks/useQueries";
 import { errMsg } from "@/hooks/useIdentity";
 import { IS_DEMO_MODE } from "@/api/client";
 import { formatDate } from "@/lib/format";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -14,6 +18,7 @@ import { StatusPill } from "@/components/shared/StatusPill";
 import { AddressChip } from "@/components/shared/AddressChip";
 import { HashChip } from "@/components/shared/HashChip";
 import { ExpiryRing } from "@/components/shared/CountdownRing";
+import { QRCodeCard } from "@/components/shared/QRCodeCard";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { CardListSkeleton } from "@/components/shared/SkeletonSet";
@@ -26,12 +31,34 @@ export function CredentialsPage() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"All" | ComputedCredentialState>("All");
   const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
+  const [quickShare, setQuickShare] = useState<{ title: string; url: string } | null>(null);
 
   const toggleFlip = (id: string) => {
     setFlippedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const list = mine.data ?? [];
+  const quickQrMutation = useMutation({
+    mutationFn: async ({ credentialId, credentialType }: { credentialId: string; credentialType: string }) => {
+      const res = await grantDelegation(credentialId, 48);
+      return { title: credentialType, url: `${window.location.origin}/verify/${res.token}` };
+    },
+    onSuccess: (payload) => {
+      setQuickShare(payload);
+      toast.success("48-hour QR verification link created");
+    },
+    onError: (err) => toast.error(errMsg(err)),
+  });
+
+  const list = useMemo(() => mine.data ?? [], [mine.data]);
+
+  const statusCounts = useMemo(() => {
+    const counts = { Active: 0, Expiring: 0, Expired: 0, Revoked: 0 };
+    for (const c of list) {
+      counts[getCredentialState(c)] += 1;
+    }
+    return counts;
+  }, [list]);
+
   const filtered = list.filter((c) => {
     const state = getCredentialState(c);
     if (filter !== "All" && state !== filter) return false;
@@ -50,9 +77,17 @@ export function CredentialsPage() {
     <div className="tc-page space-y-6">
       <PageHeader
         title="Credential Wallet"
-        description="Inspect your verifiable credentials, flip cards for cryptographic details, and configure selective disclosure links."
+        description="Inspect your verifiable credentials, flip cards for cryptographic details, and generate time-bounded QR verification links."
         breadcrumbs={[{ label: "Member Workspace", to: "/dashboard" }, { label: "Credentials" }]}
         isDemo={IS_DEMO_MODE}
+        actions={
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-success-border bg-success-bg px-2.5 py-1 font-medium text-success-foreground tc-tabular">
+              <ShieldCheck className="size-3.5" aria-hidden="true" />
+              {statusCounts.Active} Active · {statusCounts.Expiring} Expiring
+            </span>
+          </div>
+        }
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -70,9 +105,9 @@ export function CredentialsPage() {
         <Tabs value={filter} onValueChange={(v) => setFilter(v as typeof filter)}>
           <TabsList>
             <TabsTrigger value="All">All ({list.length})</TabsTrigger>
-            <TabsTrigger value="Active">Active</TabsTrigger>
-            <TabsTrigger value="Expiring">Expiring</TabsTrigger>
-            <TabsTrigger value="Revoked">Revoked</TabsTrigger>
+            <TabsTrigger value="Active">Active ({statusCounts.Active})</TabsTrigger>
+            <TabsTrigger value="Expiring">Expiring ({statusCounts.Expiring})</TabsTrigger>
+            <TabsTrigger value="Revoked">Revoked ({statusCounts.Revoked})</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -97,12 +132,15 @@ export function CredentialsPage() {
             const state = getCredentialState(cred);
             const isFlipped = Boolean(flippedIds[cred.credentialId]);
             const isRevoked = state === "Revoked";
+            const canShare = state !== "Revoked" && state !== "Expired";
 
             return (
-              <article
+              <motion.article
                 key={cred.credentialId}
+                layout={!reducedMotion}
+                transition={{ duration: reducedMotion ? 0 : 0.18, ease: "easeOut" }}
                 className={cn(
-                  "tc-card relative flex min-h-[250px] flex-col justify-between gap-4 transition-all duration-200",
+                  "tc-card relative flex min-h-[260px] flex-col justify-between gap-4 transition-colors duration-200",
                   isRevoked && "border-danger-border/70 bg-danger-bg/15",
                   !reducedMotion && isFlipped && "ring-1 ring-primary/40"
                 )}
@@ -111,11 +149,9 @@ export function CredentialsPage() {
                   <>
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-base font-semibold text-foreground">{cred.credentialType}</h2>
-                        </div>
+                        <h2 className="text-base font-semibold text-foreground">{cred.credentialType}</h2>
                         <p className="text-xs text-muted-foreground tc-tabular">
-                          Issued {formatDate(cred.issuedAt)}
+                          Issued {formatDate(cred.issuedAt)} · {cred.claims?.length ?? 0} verifiable claims
                         </p>
                       </div>
                       <StatusPill status={state} />
@@ -141,14 +177,28 @@ export function CredentialsPage() {
                         Flip details
                       </Button>
 
-                      <Link
-                        to={`/credentials/${encodeURIComponent(cred.credentialId)}`}
-                        className={cn(buttonVariants({ size: "sm" }), "min-h-10 sm:min-h-8")}
-                      >
-                        <QrCode className="size-3.5" aria-hidden="true" />
-                        Share &amp; Claims
-                        <ArrowRight className="size-3.5" aria-hidden="true" />
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canShare && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={quickQrMutation.isPending}
+                            onClick={() => quickQrMutation.mutate(cred)}
+                            className="min-h-10 sm:min-h-8"
+                          >
+                            <QrCode className="size-3.5" aria-hidden="true" />
+                            Quick QR
+                          </Button>
+                        )}
+                        <Link
+                          to={`/credentials/${encodeURIComponent(cred.credentialId)}`}
+                          className={cn(buttonVariants({ size: "sm" }), "min-h-10 sm:min-h-8")}
+                        >
+                          Share &amp; Claims
+                          <ArrowRight className="size-3.5" aria-hidden="true" />
+                        </Link>
+                      </div>
                     </div>
                   </>
                 ) : (
@@ -216,11 +266,23 @@ export function CredentialsPage() {
                     </div>
                   </>
                 )}
-              </article>
+              </motion.article>
             );
           })}
         </div>
       )}
+
+      <Dialog open={Boolean(quickShare)} onOpenChange={(open) => !open && setQuickShare(null)}>
+        <DialogContent className="sm:max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>{quickShare?.title ?? "Verification QR"}</DialogTitle>
+            <DialogDescription>
+              48-hour live verification link created. Manage or revoke active links inside Share &amp; Claims.
+            </DialogDescription>
+          </DialogHeader>
+          {quickShare && <QRCodeCard value={quickShare.url} subtitle="Scan to open /verify/:token" />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

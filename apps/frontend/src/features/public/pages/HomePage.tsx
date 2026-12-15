@@ -1,9 +1,12 @@
-import { Link } from "react-router-dom";
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Activity,
+  ArrowRight,
   Award,
   FileCheck2,
   KeyRound,
+  Link2,
   Lock,
   ShieldCheck,
   Smartphone,
@@ -47,11 +50,32 @@ const FEATURES = [
 ] as const;
 
 export function HomePage() {
-  const { isAuthenticated, address, isConnecting, connectAndSignIn, discoveredWallets } = useAuth();
+  const navigate = useNavigate();
+  const {
+    isAuthenticated,
+    address,
+    isConnecting,
+    connectAndSignIn,
+    connectWithProvider,
+    discoveredWallets,
+  } = useAuth();
   const stats = useStatsQuery();
+  const [quickToken, setQuickToken] = useState("");
   const hasInjected =
     discoveredWallets.length > 0 || (typeof window !== "undefined" && Boolean(window.ethereum));
   const showMobileDeepLink = !hasInjected && !IS_DEMO_MODE && isMobileBrowser();
+
+  const handleQuickVerify = (e: FormEvent) => {
+    e.preventDefault();
+    const raw = quickToken.trim();
+    if (!raw) return;
+    const extracted = raw.includes("/verify/")
+      ? raw.split("/verify/").pop()?.split(/[?#]/)[0] ?? ""
+      : raw;
+    if (extracted) {
+      navigate(`/verify/${encodeURIComponent(extracted)}`);
+    }
+  };
 
   return (
     <div className="tc-page space-y-12 py-8 sm:py-12">
@@ -104,6 +128,48 @@ export function HomePage() {
               Non-custodial sign-in — your private key never leaves your wallet.
             </span>
           </div>
+        )}
+
+        {!isAuthenticated && discoveredWallets.length > 0 && (
+          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/60 pt-4 text-xs">
+            <span className="text-muted-foreground">Detected browser wallets:</span>
+            {discoveredWallets.map((w) => (
+              <button
+                key={w.uuid}
+                type="button"
+                disabled={isConnecting}
+                onClick={() => connectWithProvider(w.provider)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary hover:bg-accent-bg"
+              >
+                {w.icon && <img src={w.icon} alt="" className="size-3.5 rounded-sm" />}
+                <span>{w.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!isAuthenticated && (
+          <form
+            onSubmit={handleQuickVerify}
+            className="mt-5 flex flex-col gap-2 rounded-xl border border-border/80 bg-background/70 p-3 sm:flex-row sm:items-center"
+          >
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground sm:shrink-0">
+              <Link2 className="size-3.5 text-primary" aria-hidden="true" />
+              <span>Public Credential Check:</span>
+            </div>
+            <input
+              type="text"
+              aria-label="Paste verification link or token"
+              value={quickToken}
+              onChange={(e) => setQuickToken(e.target.value)}
+              placeholder="Paste /verify/<token> URL or token…"
+              className="h-8 flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-primary"
+            />
+            <Button type="submit" size="xs" variant="secondary" disabled={!quickToken.trim()}>
+              Verify Link
+              <ArrowRight className="size-3" aria-hidden="true" />
+            </Button>
+          </form>
         )}
       </section>
 

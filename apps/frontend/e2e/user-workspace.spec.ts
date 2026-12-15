@@ -25,7 +25,7 @@ test.describe("Milestone F2 User Workspace Flows", () => {
     expect(dashAxe.violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
 
     // Sidebar navigation to Credentials -> Detail
-    await page.getByRole("link", { name: "Credentials" }).click();
+    await page.getByRole("link", { name: "Credentials", exact: true }).click();
     await expect(page).toHaveURL(/\/credentials$/);
     await expect(page.getByText("B.Tech Computer Science Degree")).toBeVisible();
 
@@ -37,6 +37,11 @@ test.describe("Milestone F2 User Workspace Flows", () => {
     await page.getByRole("link", { name: "Resource Access" }).click();
     await expect(page).toHaveURL(/\/access$/);
     await expect(page.getByText("Campus Knowledge Base")).toBeVisible();
+
+    // Sidebar navigation to Approvals
+    await page.getByRole("link", { name: "Approvals" }).click();
+    await expect(page).toHaveURL(/\/approvals$/);
+    await expect(page.getByRole("heading", { name: "Designated Approvals" })).toBeVisible();
 
     // Sidebar navigation to My Activity
     await page.getByRole("link", { name: "My Activity" }).click();

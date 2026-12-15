@@ -39,7 +39,7 @@ export function NotificationCenter({ isAuthenticated }: { isAuthenticated: boole
       id: "access-approvals",
       title: `${pendingApprovals.data!.length} access request(s) awaiting sign-off`,
       detail: "Resources you govern need your on-chain decision.",
-      to: "/access",
+      to: "/approvals",
       tone: "warning",
     });
   }

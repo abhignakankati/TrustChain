@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
+  Activity,
   ArrowLeftRight,
   ChevronDown,
   Copy,
@@ -10,6 +11,8 @@ import {
   PanelLeftOpen,
   Search,
   ShieldCheck,
+  User,
+  UserCheck,
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -60,7 +63,9 @@ export function Header({
     isWrongNetwork,
     error,
     isMockMode,
+    discoveredWallets,
     connectAndSignIn,
+    connectWithProvider,
     connectDemoWallet,
     switchNetwork,
     setActiveRoleOverride,
@@ -206,6 +211,22 @@ export function Header({
                       <Copy className="size-4" />
                       <span>{copied ? "Copied!" : "Copy wallet address"}</span>
                     </DropdownMenuItem>
+                    {identity?.status === "Active" && identity?.role === "user" && (
+                      <>
+                        <DropdownMenuItem onClick={() => navigate("/profile")}>
+                          <User className="size-4" />
+                          <span>Profile &amp; Security</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => navigate("/activity")}>
+                          <Activity className="size-4" />
+                          <span>My Activity</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => navigate("/approvals")}>
+                          <UserCheck className="size-4" />
+                          <span>Approvals</span>
+                        </DropdownMenuItem>
+                      </>
+                    )}
                   </DropdownMenuGroup>
 
                   {hasMultipleRoles && identity && (
@@ -264,6 +285,31 @@ export function Header({
                 <Wallet className="size-3.5" aria-hidden="true" />
                 {isConnecting ? "Connecting..." : "Connect Wallet"}
               </Button>
+              {discoveredWallets.length > 1 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={<Button variant="outline" size="icon-sm" aria-label="Choose wallet provider" />}
+                  >
+                    <ChevronDown className="size-3.5" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Detected EIP-6963 Wallets</DropdownMenuLabel>
+                      {discoveredWallets.map((w) => (
+                        <DropdownMenuItem
+                          key={w.uuid}
+                          onClick={() => connectWithProvider(w.provider)}
+                        >
+                          {w.icon && (
+                            <img src={w.icon} alt="" className="size-4 rounded-sm" />
+                          )}
+                          <span className="truncate text-xs">{w.name}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {isMockMode && (
                 <DropdownMenu>
                   <DropdownMenuTrigger

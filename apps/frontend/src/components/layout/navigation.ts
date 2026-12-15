@@ -201,6 +201,7 @@ export function getNavGroupsForUser({
             { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
             { to: "/credentials", label: "Credentials", icon: FileBadge2 },
             { to: "/access", label: "Resource Access", icon: KeyRound },
+            { to: "/approvals", label: "Approvals", icon: UserCheck },
             { to: "/activity", label: "My Activity", icon: Activity },
             { to: "/profile", label: "Profile & Security", icon: User },
           ],
