@@ -1,4 +1,5 @@
-import { CheckCircle2, AlertTriangle } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ArrowRight, CheckCircle2, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface PostureCheck {
@@ -6,6 +7,8 @@ export interface PostureCheck {
   label: string;
   passed: boolean;
   hint?: string;
+  actionTo?: string;
+  actionLabel?: string;
 }
 
 export function SecurityPostureRing({
@@ -78,6 +81,15 @@ export function SecurityPostureRing({
                   {chk.label}
                 </span>
                 {!chk.passed && chk.hint && <p className="text-[11px] text-muted-foreground">{chk.hint}</p>}
+                {!chk.passed && chk.actionTo && (
+                  <Link
+                    to={chk.actionTo}
+                    className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                  >
+                    <span>{chk.actionLabel ?? "Review"}</span>
+                    <ArrowRight className="size-3" aria-hidden="true" />
+                  </Link>
+                )}
               </div>
             </li>
           ))}

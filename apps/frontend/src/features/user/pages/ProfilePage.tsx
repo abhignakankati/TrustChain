@@ -1,34 +1,66 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Laptop, LogOut, ShieldCheck, UserCheck } from "lucide-react";
+import {
+  ArrowRight,
+  KeyRound,
+  Laptop,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  UserCheck,
+  Wallet,
+} from "lucide-react";
 import { toast } from "sonner";
 import { revokeSessionByFamily } from "@/api/auth";
 import { IS_DEMO_MODE } from "@/api/client";
+import { decodeResourceName } from "@/chain/contracts";
 import { useAuth } from "@/context/AuthContext";
 import { errMsg, useIdentity } from "@/hooks/useIdentity";
-import { queryKeys, useActiveSessionsQuery, useMyProfileQuery } from "@/hooks/useQueries";
+import {
+  queryKeys,
+  useActiveSessionsQuery,
+  useMyProfileQuery,
+  useResourcesQuery,
+} from "@/hooks/useQueries";
 import { useZeroTrustChecks } from "@/hooks/useZeroTrustChecks";
 import { formatDateTime } from "@/lib/format";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { AddressChip } from "@/components/shared/AddressChip";
 import { RoleBadge } from "@/components/shared/RoleBadge";
 import { StatusPill } from "@/components/shared/StatusPill";
+import { Countdown } from "@/components/shared/CountdownRing";
+import { AccessTierLadder } from "@/components/shared/AccessTierLadder";
 import { IdentityLifecycleDiagram } from "@/components/shared/IdentityLifecycleDiagram";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { CardListSkeleton } from "@/components/shared/SkeletonSet";
+import { cn } from "@/lib/utils";
+
+function readJwtExpiryIso(): string | null {
+  try {
+    const token = localStorage.getItem("iam_jwt");
+    if (!token) return null;
+    const payload = JSON.parse(atob(token.split(".")[1]));
+    return typeof payload.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null;
+  } catch {
+    return null;
+  }
+}
 
 export function ProfilePage() {
   const qc = useQueryClient();
-  const { address, chainId, isWrongNetwork, signOut } = useAuth();
+  const { address, chainId, isWrongNetwork, discoveredWallets, switchNetwork, signOut } = useAuth();
   const { data: identity } = useIdentity();
   const profileQuery = useMyProfileQuery(true);
   const sessionsQuery = useActiveSessionsQuery(true);
+  const resourcesQuery = useResourcesQuery(true);
   const ztChecks = useZeroTrustChecks();
 
   const [revokeTargetId, setRevokeTargetId] = useState<string | null>(null);
+  const [revokeOthersOpen, setRevokeOthersOpen] = useState(false);
 
   const revokeSession = useMutation({
     mutationFn: (familyId: string) => revokeSessionByFamily(familyId),
@@ -40,23 +72,63 @@ export function ProfilePage() {
     onError: (err) => toast.error(errMsg(err)),
   });
 
+  const revokeOtherSessions = useMutation({
+    mutationFn: async (ids: string[]) => {
+      await Promise.all(ids.map((id) => revokeSessionByFamily(id)));
+    },
+    onSuccess: () => {
+      setRevokeOthersOpen(false);
+      toast.success("All other SIWE sessions revoked");
+      qc.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
+    onError: (err) => toast.error(errMsg(err)),
+  });
+
+  const handleRefreshIdentity = async () => {
+    await qc.invalidateQueries({ queryKey: ["identity"] });
+    await qc.invalidateQueries({ queryKey: queryKeys.me });
+    toast.success("Live on-chain identity state refreshed");
+  };
+
   const profile = profileQuery.data;
+  const jwtExpiryIso = useMemo(() => readJwtExpiryIso(), []);
+  const sessions = useMemo(() => sessionsQuery.data ?? [], [sessionsQuery.data]);
+  const otherSessionIds = useMemo(
+    () => sessions.filter((s) => !s.current).map((s) => s.id),
+    [sessions]
+  );
+
+  const governedResources = useMemo(() => {
+    const me = address?.toLowerCase();
+    if (!me) return [];
+    return (resourcesQuery.data ?? []).filter(
+      (r) => r.approver1?.toLowerCase() === me || r.approver2?.toLowerCase() === me
+    );
+  }, [resourcesQuery.data, address]);
+
+  const walletProviderName = discoveredWallets[0]?.name ?? "Injected Web3 Wallet";
 
   return (
     <div className="tc-page space-y-6">
       <PageHeader
         title="Profile & Security"
-        description="Inspect your decentralized identity profile, active SIWE authentication sessions, and continuous Zero Trust checks."
+        description="Inspect your decentralized identity profile, active SIWE authentication sessions, approval authority, and continuous Zero Trust checks."
         breadcrumbs={[
           { label: "Member Workspace", to: "/dashboard" },
           { label: "Profile & Security" },
         ]}
         isDemo={IS_DEMO_MODE}
         actions={
-          <Button size="sm" variant="outline" onClick={() => signOut()}>
-            <LogOut className="size-4" aria-hidden="true" />
-            Sign out
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={handleRefreshIdentity}>
+              <RefreshCw className="size-4" aria-hidden="true" />
+              Refresh Identity
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => signOut()}>
+              <LogOut className="size-4" aria-hidden="true" />
+              Sign out
+            </Button>
+          </div>
         }
       />
 
@@ -77,9 +149,13 @@ export function ProfilePage() {
             <ErrorState message={errMsg(profileQuery.error)} onRetry={() => profileQuery.refetch()} />
           ) : (
             <dl className="grid gap-3.5 text-sm sm:grid-cols-2">
-              <div className="sm:col-span-2">
+              <div>
                 <dt className="text-xs text-muted-foreground">Display Name</dt>
                 <dd className="mt-0.5 font-medium text-foreground">{profile?.name ?? "Verified Member"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Institutional Email</dt>
+                <dd className="mt-0.5 truncate text-xs text-foreground">{profile?.email ?? "—"}</dd>
               </div>
               <div>
                 <dt className="text-xs text-muted-foreground">Department</dt>
@@ -90,21 +166,42 @@ export function ProfilePage() {
                 <dd className="mt-1">{identity ? <RoleBadge role={identity.role} /> : "—"}</dd>
               </div>
               <div className="sm:col-span-2">
-                <dt className="text-xs text-muted-foreground">Connected Wallet</dt>
-                <dd className="mt-1">
-                  {address ? <AddressChip address={address} /> : <span className="text-muted-foreground">Not connected</span>}
+                <dt className="text-xs text-muted-foreground">Connected Wallet ({walletProviderName})</dt>
+                <dd className="mt-1 flex flex-wrap items-center gap-2">
+                  {address ? (
+                    <AddressChip address={address} />
+                  ) : (
+                    <span className="text-muted-foreground">Not connected</span>
+                  )}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs text-muted-foreground">Network</dt>
-                <dd className="mt-0.5 text-xs font-medium text-foreground tc-tabular">
-                  {chainId ? `Chain ID ${chainId}` : "Unknown"}{" "}
-                  {isWrongNetwork ? "(Wrong network)" : "(Hardhat / Connected)"}
+                <dd className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-medium text-foreground tc-tabular">
+                  <span>
+                    {chainId ? `Chain ID ${chainId}` : "Unknown"}{" "}
+                    {isWrongNetwork ? "(Wrong network)" : "(Hardhat / Connected)"}
+                  </span>
+                  {isWrongNetwork && (
+                    <Button size="xs" variant="outline" onClick={switchNetwork}>
+                      Switch
+                    </Button>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Access Token Window</dt>
+                <dd className="mt-0.5">
+                  {jwtExpiryIso ? (
+                    <Countdown expiresAt={jwtExpiryIso} warningMinutes={2} />
+                  ) : (
+                    <span className="text-xs text-muted-foreground tc-tabular">Session active</span>
+                  )}
                 </dd>
               </div>
               {profile?.createdAt && (
-                <div>
-                  <dt className="text-xs text-muted-foreground">Registered</dt>
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-muted-foreground">Registered On-chain</dt>
                   <dd className="mt-0.5 text-xs text-muted-foreground tc-tabular">
                     {formatDateTime(profile.createdAt)}
                   </dd>
@@ -116,6 +213,49 @@ export function ProfilePage() {
 
         <IdentityLifecycleDiagram currentStatus={identity?.status ?? "Active"} className="lg:col-span-7" />
       </div>
+
+      {/* Designated Approver Authority */}
+      <section className="tc-card space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wallet className="size-4 text-primary" aria-hidden="true" />
+            <div>
+              <h2 className="tc-section-title">Designated Approval Authority</h2>
+              <p className="text-xs text-muted-foreground">
+                Protected resources where your wallet acts as an on-chain Approver 1 or Approver 2.
+              </p>
+            </div>
+          </div>
+          <Link to="/approvals" className={cn(buttonVariants({ variant: "outline", size: "xs" }))}>
+            Open Approvals Queue
+            <ArrowRight className="size-3" aria-hidden="true" />
+          </Link>
+        </div>
+
+        {governedResources.length === 0 ? (
+          <EmptyState
+            title="Standard Member Account"
+            description="Your wallet has no designated approver assignments on Sensitive or Critical resources."
+          />
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2">
+            {governedResources.map((res) => (
+              <div key={res.resourceId} className="rounded-xl border border-border bg-secondary/30 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">{decodeResourceName(res.resourceId)}</span>
+                  <StatusPill status={res.sensitivityLevel} />
+                </div>
+                <AccessTierLadder
+                  level={res.sensitivityLevel}
+                  approver1={res.approver1}
+                  approver2={res.approver2}
+                  compact
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Active SIWE Sessions */}
       <section className="tc-card space-y-4">
@@ -129,13 +269,24 @@ export function ProfilePage() {
               </p>
             </div>
           </div>
+
+          {otherSessionIds.length > 0 && (
+            <Button
+              size="xs"
+              variant="destructive"
+              onClick={() => setRevokeOthersOpen(true)}
+              disabled={revokeOtherSessions.isPending}
+            >
+              Revoke all other sessions ({otherSessionIds.length})
+            </Button>
+          )}
         </div>
 
         {sessionsQuery.isLoading ? (
           <CardListSkeleton count={2} />
         ) : sessionsQuery.error ? (
           <ErrorState message={errMsg(sessionsQuery.error)} onRetry={() => sessionsQuery.refetch()} />
-        ) : (sessionsQuery.data?.length ?? 0) === 0 ? (
+        ) : sessions.length === 0 ? (
           <EmptyState
             icon={<Laptop className="size-5" />}
             title="No active session records"
@@ -143,7 +294,7 @@ export function ProfilePage() {
           />
         ) : (
           <ul className="space-y-2.5">
-            {sessionsQuery.data!.map((session) => (
+            {sessions.map((session) => (
               <li
                 key={session.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 p-3.5 text-xs"
@@ -222,6 +373,17 @@ export function ProfilePage() {
         variant="destructive"
         isPending={revokeSession.isPending}
         onConfirm={() => revokeTargetId && revokeSession.mutate(revokeTargetId)}
+      />
+
+      <ConfirmDialog
+        open={revokeOthersOpen}
+        onOpenChange={setRevokeOthersOpen}
+        title="Revoke all other SIWE sessions?"
+        description={`Invalidates ${otherSessionIds.length} other browser/device session(s) while keeping your current session signed in.`}
+        confirmLabel="Revoke all others"
+        variant="destructive"
+        isPending={revokeOtherSessions.isPending}
+        onConfirm={() => revokeOtherSessions.mutate(otherSessionIds)}
       />
     </div>
   );

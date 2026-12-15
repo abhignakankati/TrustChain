@@ -62,6 +62,9 @@ const CredentialDetailPage = lazy(() =>
   import("@/features/user/pages/CredentialDetailPage").then((m) => ({ default: m.CredentialDetailPage }))
 );
 const AccessPage = lazy(() => import("@/features/user/pages/AccessPage").then((m) => ({ default: m.AccessPage })));
+const ApprovalsPage = lazy(() =>
+  import("@/features/user/pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage }))
+);
 const ActivityPage = lazy(() =>
   import("@/features/user/pages/ActivityPage").then((m) => ({ default: m.ActivityPage }))
 );
@@ -328,6 +331,18 @@ function App() {
               <RequireAuth>
                 <RequireRole allowedStatuses={["Active"]} allowedRoles={["user"]}>
                   <AccessPage />
+                </RequireRole>
+              </RequireAuth>
+            </Guarded>
+          }
+        />
+        <Route
+          path="/approvals"
+          element={
+            <Guarded label="Designated Approvals">
+              <RequireAuth>
+                <RequireRole allowedStatuses={["Active"]} allowedRoles={["user"]}>
+                  <ApprovalsPage />
                 </RequireRole>
               </RequireAuth>
             </Guarded>

@@ -47,10 +47,11 @@ describe("Milestone F1 Public & Onboarding pages", () => {
     expect(screen.getByText(/Current state \(Pending\)/i)).toBeInTheDocument();
   });
 
-  it("renders HomePage with live stats, How-It-Works, and Check CTA", async () => {
+  it("renders HomePage with live stats, How-It-Works, Check CTA, and quick verify link form", async () => {
     renderWithApp(<HomePage />);
     expect(screen.getByRole("heading", { name: /TrustChain/i, level: 1 })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Check Document Integrity/i })).toHaveAttribute("href", "/check");
+    expect(screen.getByLabelText(/Paste verification link or token/i)).toBeInTheDocument();
     expect(await screen.findByText("42")).toBeInTheDocument();
     expect(screen.getByText("128")).toBeInTheDocument();
   });

@@ -8,6 +8,7 @@ import { AuthProvider } from "@/context/AuthContext";
 import { DashboardPage } from "@/features/user/pages/DashboardPage";
 import { CredentialsPage } from "@/features/user/pages/CredentialsPage";
 import { CredentialDetailPage } from "@/features/user/pages/CredentialDetailPage";
+import { ApprovalsPage } from "@/features/user/pages/ApprovalsPage";
 import { ActivityPage } from "@/features/user/pages/ActivityPage";
 import { ProfilePage } from "@/features/user/pages/ProfilePage";
 
@@ -29,25 +30,33 @@ function renderWithApp(ui: React.ReactNode, initialEntries = ["/"]) {
   );
 }
 
-describe("Milestone F2 User Workspace", () => {
-  it("renders DashboardPage with SecurityPostureRing, active grants, and KPI cards", async () => {
+describe("User Account & Enhanced Workspace", () => {
+  it("renders DashboardPage with welcome account header, wallet preview, approvals alert, and SecurityPostureRing", async () => {
     renderWithApp(<DashboardPage />, ["/dashboard"]);
 
     expect(await screen.findByRole("heading", { name: /^Dashboard$/i })).toBeInTheDocument();
+    expect(await screen.findByText(/Welcome back, Alice Mercer/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Review Approvals/i)).toBeInTheDocument();
     expect(await screen.findByRole("meter", { name: /Security posture score/i })).toBeInTheDocument();
-    expect(screen.getByText("Security Posture Score")).toBeInTheDocument();
+    expect(screen.getByText("Wallet Preview")).toBeInTheDocument();
     expect(await screen.findByText("Active Credentials")).toBeInTheDocument();
   });
 
-  it("renders CredentialsPage, flips a card, and filters by status tab", async () => {
+  it("renders CredentialsPage, flips a card, opens Quick QR dialog, and filters by status tab", async () => {
     renderWithApp(<CredentialsPage />, ["/credentials"]);
 
-    expect(await screen.findByText("B.Tech Computer Science Degree")).toBeInTheDocument();
+    expect((await screen.findAllByText("B.Tech Computer Science Degree")).length).toBeGreaterThan(0);
     expect(screen.getByText("Zero Trust Security Clearance")).toBeInTheDocument();
 
     const flipBtn = screen.getAllByRole("button", { name: /Flip details/i })[0];
     fireEvent.click(flipBtn);
     expect(screen.getAllByRole("button", { name: /^Front$/i })[0]).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^Front$/i })[0]);
+    const qrBtns = screen.getAllByRole("button", { name: /Quick QR/i });
+    fireEvent.click(qrBtns[0]);
+    expect(await screen.findByText(/48-hour live verification link created/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Close/i }));
 
     fireEvent.click(screen.getByRole("tab", { name: /Revoked/i }));
     expect(screen.getByText(/Temporary Lab Access Pass/i)).toBeInTheDocument();
@@ -67,6 +76,16 @@ describe("Milestone F2 User Workspace", () => {
     expect(screen.getByText(/Delegation Link Manager/i)).toBeInTheDocument();
   });
 
+  it("renders ApprovalsPage with RiskGauge, AccessTierLadder, and on-chain sign-off buttons", async () => {
+    renderWithApp(<ApprovalsPage />, ["/approvals"]);
+
+    expect(await screen.findByRole("heading", { name: /Designated Approvals/i })).toBeInTheDocument();
+    expect(await screen.findByText("Treasury Key Vault")).toBeInTheDocument();
+    expect(await screen.findByRole("meter", { name: /Risk score/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Approve on-chain/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Deny/i })).toBeInTheDocument();
+  });
+
   it("renders ActivityPage with contract filters and on-chain audit rows", async () => {
     renderWithApp(<ActivityPage />, ["/activity"]);
 
@@ -74,12 +93,14 @@ describe("Milestone F2 User Workspace", () => {
     expect((await screen.findAllByText(/CredentialIssued/i)).length).toBeGreaterThan(0);
   });
 
-  it("renders ProfilePage with identity overview, lifecycle diagram, and SIWE sessions", async () => {
+  it("renders ProfilePage with identity details, approval authority, lifecycle diagram, and SIWE sessions", async () => {
     renderWithApp(<ProfilePage />, ["/profile"]);
 
     expect(await screen.findByRole("heading", { name: /Profile & Security/i })).toBeInTheDocument();
     expect(await screen.findByText("Alice Mercer")).toBeInTheDocument();
-    expect(await screen.findByText("Active SIWE Sessions")).toBeInTheDocument();
+    expect(screen.getByText("alice@trustchain.demo")).toBeInTheDocument();
+    expect(screen.getByText("Designated Approval Authority")).toBeInTheDocument();
+    expect(screen.getByText("Active SIWE Sessions")).toBeInTheDocument();
     expect(screen.getByText("On-chain Identity Lifecycle")).toBeInTheDocument();
   });
 });
